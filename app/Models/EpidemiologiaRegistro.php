@@ -23,7 +23,9 @@ class EpidemiologiaRegistro extends Model
         'caso_id',
         'tipo_id',
         // Sección 1 — Paciente
-        'nombre', 'id_historia', 'fecha_nacimiento', 'sexo', 'identificador_unico',
+        // id_historia = historia clínica del hospital (la recupera SERVINTE).
+        // codigo_lis  = código interno del laboratorio. Son dos cosas distintas.
+        'nombre', 'id_historia', 'codigo_lis', 'fecha_nacimiento', 'sexo', 'identificador_unico',
         // Sección 2 — Microbiología
         'tipo_muestra', 'n_reporte', 'sede', 'ubicacion', 'fecha_toma_muestra', 'fecha_reporte',
         'microorganismo', 'cultivo_num', 'sensibles', 'intermedios', 'resistentes', 'marcadores_resistencia',

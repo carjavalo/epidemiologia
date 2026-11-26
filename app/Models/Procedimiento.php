@@ -42,6 +42,10 @@ class Procedimiento extends Model
         'CIE10',
         'Diagnostico',
         'Antimicrobiano',
+        // 1 = antimicrobiano (lleva curso de tratamiento); 0 = otro
+        // medicamento o insumo. Lo usa el bloque PROA para separar las dos
+        // listas y para no armar "cursos" de jeringas.
+        'es_antimicrobiano',
         'Cantidad',
         'Presentacion',
         'Via_Aplicacion',

@@ -255,3 +255,34 @@ servicio,Unidad de Quemados (UCI),Unidad de Quemados
 servicio,Hemodinamia,Hemodinamia
 servicio,UCEP UNID CUIDADO ESPECIAL PED,UCEP (Unidad Cuidado Especial Pediátrico)
 servicio,Sala de Recién Nacidos UCIM,Sala de Recién Nacidos UCIM
+servicio,RECUPERACION QUIROFANO,Recuperación Quirófano
+servicio,QUIROFANO CARTAGO,Quirófano CARTAGO
+servicio,TRAUMA SOAT,Trauma SOAT
+servicio,HORIZONTE HOSPITALIZACIÓN 1,Hospitalizacion 1 HORIZONTE
+servicio,HORIZONTE HOSPITALIZACION 2,Hospitalizacion 2 HORIZONTE
+servicio,CARTAGO SOAT,SOAT CARTAGO
+servicio,CARTAGO HOSPITALIZACION PED,Hospitalizacion Pediatría CARTAGO
+servicio,CIRENA URGENCIAS,Cirena Urgencias
+servicio,UCI 2 HUV,UCI 2 HUV
+servicio,UNIDAD EXTENSION HOSPITALARIA,Unidad Extensión Hospitalaria
+servicio,UCI 3 HUV,UCI 3 HUV
+servicio,HEMATO ONCOLOGIA HOSP PEDIAT,Hematoncologia Pediátrica
+servicio,NEUROCIRUGIA,Neurocirugía
+servicio,HEMATO ONCOLOGIA HOSP ADULTO,Hematoncologia Hospitalización Adulto
+servicio,URGENCIAS TRASPLANTES,Trasplantes Urgencias
+servicio,RECUPERACION QX URGENCIAS,Recuperación Qx Urgencias
+servicio,HORIZONTE QUIROFANO 02,Quirófano 2 HORIZONTE
+servicio,UNIDAD RENAL DIALISIS (RTS),Unidad Renal Diálisis (RTS)
+servicio,OBSERVACION TRASPLANTES,Observación Trasplantes
+servicio,CARTAGO COEX PEDIATRIA,Consulta Externa Pediatría CARTAGO
+servicio,HORIZONTE QUIROFANO 01,Quirófano 1 HORIZONTE
+servicio,HORIZONTE TELEMETRIA,Telemetría HORIZONTE
+servicio,CONSULTA EXTERNA,Consulta Externa
+servicio,MEDICINA NUCLEAR,Medicina Nuclear
+servicio,C. EXT GINECO OBSTETRICIA,Consulta Externa Ginecobstetricia
+servicio,C. EXT ANESTESIOLOGIA,Consulta Externa Anestesiología
+servicio,SALA CONSULTA POST MORTEM,Sala Consulta Post Mortem
+servicio,DERMATOLOGIA,Dermatología
+servicio,LABORATORIO CLINICO CENTRAL,Laboratorio Clínico Central
+servicio,TALENTO HUMANO,No Aplica
+servicio,AUTORIZADO,No Aplica

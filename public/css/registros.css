@@ -786,3 +786,56 @@
     min-width: 240px;
     max-width: calc(100vw - 24px);
 }
+
+/* ── Otros medicamentos e insumos ───────────────────────────────────────
+   El extracto de Servinte trae todas las órdenes del paciente, no solo los
+   antimicrobianos. Las que no lo son no llevan curso de tratamiento, así que
+   viven en una lista plegada: son muchas (unas 35 por atención frente a 2 de
+   antibiótico) y taparían lo que el equipo viene a revisar. */
+.r-otros-medic {
+    margin: 10px 0 4px;
+    border-top: 1px solid var(--r-borde-2);
+    padding-top: 10px;
+}
+.r-otros-toggle {
+    background: none;
+    border: 0;
+    padding: 4px 0;
+    font-size: .84rem;
+    font-weight: 600;
+    color: var(--r-muted);
+    cursor: pointer;
+}
+.r-otros-toggle:hover { color: var(--r-ink); }
+.r-otros-toggle b {
+    font-weight: 700;
+    color: var(--r-ink);
+    font-variant-numeric: tabular-nums;
+}
+/* La flecha gira cuando la lista está abierta. */
+.r-otros-toggle[aria-expanded="true"] .fas { transform: rotate(90deg); }
+.r-otros-toggle .fas { transition: transform .15s ease; }
+
+.r-otros-tabla {
+    width: 100%;
+    margin-top: 8px;
+    font-size: .82rem;
+    border-collapse: collapse;
+}
+.r-otros-tabla th {
+    text-align: left;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--r-muted);
+    padding: 6px 10px 6px 0;
+    border-bottom: 1px solid var(--r-borde);
+}
+.r-otros-tabla td {
+    padding: 5px 10px 5px 0;
+    border-bottom: 1px solid var(--r-borde-2);
+    color: var(--r-ink);
+    font-variant-numeric: tabular-nums;
+}
+.r-otros-tabla tr:last-child td { border-bottom: 0; }

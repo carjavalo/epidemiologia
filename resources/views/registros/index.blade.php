@@ -392,7 +392,13 @@
                                         <div>
                                             <strong class="text-dark">{{ $paciente?->nombre ?? 'Sin nombre' }}</strong>
                                             <small class="d-block text-muted">
-                                                ID {{ $paciente?->identificador_unico ?? '—' }} · HC {{ $paciente?->id_historia ?? '—' }}
+                                                ID {{ $paciente?->identificador_unico ?: '—' }}
+                                                · HC {{ $paciente?->id_historia ?: '—' }}
+                                                {{-- El código del laboratorio ya no se disfraza de historia
+                                                     clínica: se muestra aparte y con su nombre. --}}
+                                                @if($paciente?->codigo_lis)
+                                                    · <span title="Código interno del laboratorio (Epicenter). No es la historia clínica.">LIS {{ $paciente->codigo_lis }}</span>
+                                                @endif
                                             </small>
                                         </div>
                                     </div>
@@ -495,10 +501,7 @@
                                                         <dt>Sexo</dt>
                                                         <dd>{{ $paciente?->sexo ?: '—' }}</dd>
                                                     </div>
-                                                    <div class="r-ficha-dato">
-                                                        <dt>Historia clínica</dt>
-                                                        <dd>{{ $paciente?->id_historia ?: '—' }}</dd>
-                                                    </div>
+                                                    @include('partials.identidad-servinte')
                                                 </dl>
 
                                                 {{-- Agrupar muestras del mismo caso. En reposo es solo una pista; se
@@ -1325,10 +1328,7 @@
                                                                         <dt>Ubicación</dt>
                                                                         <dd>{{ $registro->Nom_Sala ?: '—' }}{{ $registro->Num_Cama ? ' · Cama ' . $registro->Num_Cama : '' }}</dd>
                                                                     </div>
-                                                                    <div class="r-ficha-dato">
-                                                                        <dt>Historia clínica</dt>
-                                                                        <dd>{{ $paciente?->id_historia ?: '—' }}</dd>
-                                                                    </div>
+                                                                    @include('partials.identidad-servinte')
                                                                 </dl>
                                                                 <div class="js-proa-paciente-campos" style="display:none;">
                                                                     <div class="row mb-3">
@@ -1783,7 +1783,56 @@
                                         {{-- /medicamento --}}
 
                                     @endforeach
-                                    
+
+                                    {{-- ── Otros medicamentos e insumos ───────────────────────
+                                         El extracto de Servinte trae todas las órdenes del
+                                         paciente, no solo los antimicrobianos. Estas no llevan
+                                         curso de tratamiento, así que van en una lista aparte y
+                                         plegada: son muchas y taparían lo que importa. --}}
+                                    @if(!empty($info['otros_medic']) && $info['otros_medic']->isNotEmpty())
+                                        @php $otrosKey = $pacienteKey . '-otros'; @endphp
+                                        <div class="r-otros-medic">
+                                            <button class="r-otros-toggle" type="button" data-toggle="collapse"
+                                                    data-target="#{{ $otrosKey }}" aria-expanded="false">
+                                                <i class="fas fa-chevron-right mr-1"></i>
+                                                Otros medicamentos e insumos
+                                                <b>{{ $info['otros_medic']->count() }}</b>
+                                                <span class="r-sec2">· {{ number_format($info['total_otros'], 0, ',', '.') }}
+                                                    {{ $info['total_otros'] == 1 ? 'orden' : 'órdenes' }}</span>
+                                            </button>
+
+                                            <div class="collapse" id="{{ $otrosKey }}">
+                                                <table class="r-otros-tabla">
+                                                    <thead>
+                                                        <tr>
+                                                            <th>Medicamento o insumo</th>
+                                                            <th>Cantidad</th>
+                                                            <th>Vía</th>
+                                                            <th>Frecuencia</th>
+                                                            <th>Órdenes</th>
+                                                            <th>Primera</th>
+                                                            <th>Última</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        @foreach($info['otros_medic'] as $nombre => $ordenes)
+                                                            @php $primera = $ordenes->first(); @endphp
+                                                            <tr>
+                                                                <td>{{ $nombre ?: '—' }}</td>
+                                                                <td>{{ $primera->Cantidad ?: '—' }}</td>
+                                                                <td>{{ $primera->Via_Aplicacion ?: '—' }}</td>
+                                                                <td>{{ $primera->Tiem_Horas ?: '—' }}</td>
+                                                                <td>{{ $ordenes->count() }}</td>
+                                                                <td>{{ $primera->Fec_Sumistro ? \Carbon\Carbon::parse($primera->Fec_Sumistro)->format('d/m/Y') : '—' }}</td>
+                                                                <td>{{ $ordenes->last()->Fec_Sumistro ? \Carbon\Carbon::parse($ordenes->last()->Fec_Sumistro)->format('d/m/Y') : '—' }}</td>
+                                                            </tr>
+                                                        @endforeach
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    @endif
+
                                             </div>
                                         </div>
                                     </div>

@@ -23,6 +23,7 @@ use App\Models\Tratamiento;
 use App\Support\AlertasProa;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class RegistrosController extends Controller
 {
@@ -166,6 +167,13 @@ class RegistrosController extends Controller
         $dataPorServicio = collect();
         $intervenciones  = collect();
 
+        // Datos de SERVINTE: se declaran aquí, FUERA del if, porque la vista
+        // los recibe siempre. Al dejarlos adentro la página fallaba con
+        // "Undefined variable $servinte" al abrir el listado sin servicio
+        // seleccionado, que es justamente el estado inicial.
+        $servinte = collect();
+        $servinteCorte = null;
+
         if ($servicioSeleccionado) {
 
         // ── 2b. Seguimientos (epidemiología) de esos servicios ─────────────
@@ -186,6 +194,60 @@ class RegistrosController extends Controller
             ->orderBy('ubicacion')
             ->orderByDesc('fecha_toma_muestra')
             ->get();
+
+        // ── 2c. Datos de SERVINTE para la cabecera ─────────────────────────
+        // Una sola consulta para todos los pacientes de la página. Da la
+        // historia clínica real y el último servicio conocido. Si el paciente
+        // no está en el extracto cargado, queda explicado como pendiente en
+        // vez de aparecer un guion sin motivo.
+        $servinteCorte = DB::table('servintec_cargas')
+            ->where('estado', 'completada')
+            ->latest('id')
+            ->value('corte_hasta');
+
+        if ($servinteCorte !== null) {
+            $documentoPorPaciente = $seguimientos
+                ->pluck('paciente')
+                ->filter()
+                ->unique('id')
+                ->mapWithKeys(fn ($p) => [
+                    $p->id => \App\Support\Identidad::documentoCruzable($p->identificador_unico),
+                ])
+                ->filter();
+
+            $episodiosPorDocumento = $documentoPorPaciente->isEmpty()
+                ? collect()
+                : DB::table('servintec_episodios')
+                    ->whereIn('documento_norm', $documentoPorPaciente->values()->unique()->all())
+                    ->orderByDesc('fecha_desde')
+                    ->get()
+                    ->groupBy('documento_norm');
+
+            $servinte = $documentoPorPaciente->mapWithKeys(
+                function ($documento, $pacienteId) use ($episodiosPorDocumento) {
+                    $lista = $episodiosPorDocumento->get($documento, collect());
+
+                    if ($lista->isEmpty()) {
+                        return [$pacienteId => [
+                            'motivo' => 'fuera_de_extracto',
+                        ]];
+                    }
+
+                    // El servicio solo existe si el episodio tiene movimientos
+                    // registrados (cubre ~17 % de las atenciones).
+                    $conServicio = $lista->firstWhere('servicio_actual', '!=', null);
+
+                    return [$pacienteId => [
+                        'motivo'    => $conServicio ? null : 'sin_servicio',
+                        'historia'  => $lista->pluck('historia')->filter()->first(),
+                        'servicio'  => $conServicio->servicio_actual ?? null,
+                        'abierto'   => (bool) ($conServicio->abierto_al_corte ?? false),
+                        'episodio'  => $conServicio->episodio ?? $lista->first()->episodio,
+                        'atenciones' => $lista->count(),
+                    ]];
+                }
+            );
+        }
 
         // Agrupar TODOS los seguimientos por paciente dentro del servicio
         // (un paciente puede tener varios registros, uno por microorganismo)
@@ -248,10 +310,23 @@ class RegistrosController extends Controller
                 }
 
                 $matches = $matches->unique('id');
+
+                // El extracto de Servinte trae todas las órdenes del paciente:
+                // antimicrobianos, otros medicamentos e insumos. Solo los
+                // antimicrobianos llevan curso de tratamiento, así que se
+                // separan antes de agrupar; si no, una jeringa abriría su
+                // propio "curso" de 7 días.
+                //
+                // Las filas que vienen del TXT viejo de PROA tienen la marca en
+                // 1 (lo puso la migración), así que el comportamiento anterior
+                // se conserva.
+                $soloAntibioticos = $matches->filter(fn ($p) => (bool) ($p->es_antimicrobiano ?? true));
+                $otrosMedicamentos = $matches->reject(fn ($p) => (bool) ($p->es_antimicrobiano ?? true));
+
                 // Agrupar por antibiótico en MAYÚSCULA para que un mismo fármaco
                 // no aparezca en varios bloques por diferencias de capitalización.
-                $medicamentos = $matches->isNotEmpty()
-                    ? $matches->sortBy('Fec_Sumistro')
+                $medicamentos = $soloAntibioticos->isNotEmpty()
+                    ? $soloAntibioticos->sortBy('Fec_Sumistro')
                               ->groupBy(fn ($p) => mb_strtoupper(trim((string) $p->Antimicrobiano), 'UTF-8'))
                     : null;
 
@@ -275,10 +350,18 @@ class RegistrosController extends Controller
                     'paciente'      => $rep->paciente,
                     'seguimiento'   => $rep,                          // back-compat (cabecera / PROA)
                     'seguimientos'  => $registrosPaciente->values(),  // TODOS los microorganismos del paciente
-                    'tiene_proa'    => $matches->isNotEmpty(),
+                    'tiene_proa'    => $soloAntibioticos->isNotEmpty(),
                     'medicamentos'  => $medicamentos,
                     'total_medic'   => $medicamentos ? $medicamentos->count() : 0,
-                    'total_dosis'   => $matches->count(),
+                    'total_dosis'   => $soloAntibioticos->count(),
+                    // Los demás medicamentos e insumos del paciente, agrupados
+                    // por nombre. Se muestran aparte y plegados: son muchos y
+                    // no llevan curso de tratamiento.
+                    'otros_medic'   => $otrosMedicamentos->isNotEmpty()
+                        ? $otrosMedicamentos->sortBy('Fec_Sumistro')
+                                            ->groupBy(fn ($p) => trim((string) $p->Antimicrobiano))
+                        : null,
+                    'total_otros'   => $otrosMedicamentos->count(),
                     'epi_completo'  => $epiCompleto,
                     'proa_completo' => $proaCompleto,
                 ];
@@ -337,6 +420,9 @@ class RegistrosController extends Controller
             'proaCountPorServicio'  => $proaCountPorServicio,
             'pacientesCountPorServicio' => $pacientesCountPorServicio,
             'pacientesPaginados'    => $pacientesPaginados,
+            // Datos recuperados de SERVINTE, indexados por paciente_id.
+            'servinte'              => $servinte,
+            'servinteCorte'         => $servinteCorte,
         ]);
     }
 }

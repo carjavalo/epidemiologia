@@ -82,6 +82,26 @@
                             <span class="imp-stat-lbl">Omitidos</span>
                         </div>
                     </div>
+
+                    {{-- Lo que el extracto de Servinte aportó a este bloque. El
+                         archivo de Epicenter trae la microbiología; Servinte trae
+                         el resto (asegurador, municipio, servicio, estancia). --}}
+                    @if(session()->has('resultado_epidemiologia.servinte'))
+                        @php $sv = session('resultado_epidemiologia.servinte'); @endphp
+                        <p class="imp-card-sub mt-3 mb-0">
+                            <strong>Desde Servinte:</strong>
+                            {{ number_format($sv['pacientes'], 0, ',', '.') }} registro(s) recibieron
+                            asegurador y municipio;
+                            @if($sv['atenciones'] > 0)
+                                {{ number_format($sv['atenciones'], 0, ',', '.') }} quedaron amarrados a
+                                una atención y recibieron servicio, fecha de ingreso, egreso y
+                                diagnóstico de ingreso.
+                            @else
+                                ninguno se pudo amarrar a una atención, así que el servicio y la
+                                estancia quedaron pendientes.
+                            @endif
+                        </p>
+                    @endif
                 </div>
             </div>
 
@@ -89,7 +109,19 @@
                 <div class="imp-card imp-card--proa">
                     <div class="imp-card-head">
                         <span class="imp-ico"><i class="fas fa-capsules"></i></span>
-                        <h3>PROA</h3>
+                        <h3>
+                            PROA
+                            {{-- Los datos de este bloque ya no vienen del TXT de PROA
+                                 sino del extracto de Servinte, así que se muestra a qué
+                                 fecha está cortado. --}}
+                            @if(session('resultado_proa.corte_hasta'))
+                                <span class="imp-corte">
+                                    extracto del
+                                    {{ \Carbon\Carbon::parse(session('resultado_proa.corte_desde'))->format('d/m/Y') }}
+                                    al {{ \Carbon\Carbon::parse(session('resultado_proa.corte_hasta'))->format('d/m/Y') }}
+                                </span>
+                            @endif
+                        </h3>
                     </div>
                     <div class="imp-stats">
                         <div class="imp-stat">
@@ -158,25 +190,69 @@
                     <div class="imp-fields">
                         <div class="imp-field">
                             <label for="archivo_epidemiologia">
-                                Epidemiología <span class="imp-req">obligatorio</span>
+                                Epidemiología <span class="imp-opt">opcional</span>
                             </label>
                             <input type="file" id="archivo_epidemiologia" name="archivo_epidemiologia"
-                                   class="form-control" accept=".txt,.csv,.xlsx,.ods" required>
-                            <small>Base madre de seguimiento microbiológico.</small>
+                                   class="form-control" accept=".txt,.csv,.xlsx,.ods">
+                            <small>Base madre de seguimiento microbiológico (Epicenter).</small>
                         </div>
 
+                        {{-- Reemplaza al antiguo cargador del TXT de PROA: esos datos
+                             ahora vienen del extracto de Servinte y llenan los mismos
+                             campos del bloque PROA. --}}
+                        {{-- Este cargador se habilita solo cuando ya hay pacientes:
+                             el extracto se cruza con ellos por documento, así que
+                             subirlo antes no tendría con qué cruzar. --}}
                         <div class="imp-field">
-                            <label for="archivo_proa">
-                                PROA / procedimientos <span class="imp-opt">opcional</span>
+                            <label for="archivo_servinte">
+                                PROA / Servinte
+                                @if($hayPacientes ?? true)
+                                    <span class="imp-opt">opcional</span>
+                                @else
+                                    <span class="imp-bloq">primero microbiología</span>
+                                @endif
                             </label>
-                            <input type="file" id="archivo_proa" name="archivo_proa"
-                                   class="form-control" accept=".txt,.csv,.xlsx,.ods">
-                            <small>Antimicrobianos e intervenciones. Se cruza por documento o historia clínica.</small>
+                            <input type="file" id="archivo_servinte" name="archivo_servinte"
+                                   class="form-control" accept=".xlsx,.ods"
+                                   @if(!($hayPacientes ?? true)) disabled @endif>
+                            @if($hayPacientes ?? true)
+                                <small>
+                                    Extracto del hospital: antimicrobianos, servicio, estancia y
+                                    diagnósticos. Se cruza por documento. Son unas 120.000 filas:
+                                    <strong>tarda cerca de un minuto</strong>.
+                                </small>
+                            @else
+                                <small>
+                                    Importa primero el archivo de microbiología. De ahí salen los
+                                    pacientes, y este extracto se cruza con ellos por documento.
+                                </small>
+                            @endif
                         </div>
                     </div>
 
+                    {{-- Los dos archivos juntos pasan de los 40 MB que admite el
+                         servidor en una sola petición, así que conviene subirlos
+                         de a uno. Basta con mandar alguno de los dos. --}}
+                    <p class="imp-nota-separado">
+                        <i class="fas fa-info-circle mr-1"></i>
+                        Puede subir uno solo o los dos. Si los dos juntos pasan de 40 MB
+                        el servidor rechaza el envío: en ese caso súbalos por separado,
+                        primero uno y después el otro.
+                    </p>
+
+                    {{-- La aplicación se sirve con `artisan serve`, que atiende una
+                         petición a la vez: durante el cargue nadie más puede usarla.
+                         Decirlo evita que alguien crea que se colgó y vuelva a
+                         enviar el formulario. --}}
+                    <div class="imp-nota-lenta" id="imp-nota-servinte" style="display:none;">
+                        <i class="fas fa-clock mr-1"></i>
+                        Mientras se procesa el extracto de Servinte la página queda en espera
+                        y el resto del aplicativo no responde. No cierres ni recargues:
+                        espera a que termine.
+                    </div>
+
                     <div class="imp-actions">
-                        <button type="submit" class="btn btn-primary">
+                        <button type="submit" class="btn btn-primary" id="imp-enviar">
                             <i class="fas fa-upload mr-1"></i> Procesar archivos
                         </button>
                     </div>
@@ -225,6 +301,56 @@
     .imp-card--epi  { border-top: 3px solid #2a377e; }
     .imp-card--proa { border-top: 3px solid #2e7d5b; }
     .imp-card--warn { border-top: 3px solid #c2872a; }
+    /* Periodo del extracto, al lado del título de la tarjeta PROA. */
+    .imp-corte {
+        display: inline-block; margin-left: 8px;
+        font-size: .76rem; font-weight: 500; color: #6b7280;
+        text-transform: none; letter-spacing: 0;
+    }
+
+
+
+    /* Rótulo del cargador que todavía no se puede usar. */
+    .imp-bloq {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 7px;
+        border-radius: 7px;
+        background: #eceef4;
+        color: #495264;
+        font-size: .68rem;
+        font-weight: 700;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+    }
+    /* Un campo deshabilitado tiene que verse deshabilitado. */
+    .imp-field input[disabled] {
+        background: #f4f6fb;
+        color: #8b93a5;
+        cursor: not-allowed;
+    }
+    /* Aviso de que los dos archivos se pueden subir por separado. */
+    .imp-nota-separado {
+        margin: 14px 0 0;
+        padding: 10px 14px;
+        background: #e7f3fb;
+        border-left: 3px solid #8ec7e8;
+        border-radius: 0 10px 10px 0;
+        color: #14556f;
+        font-size: .86rem;
+        line-height: 1.5;
+    }
+    /* Aviso de que el cargue deja la aplicación en espera. */
+    .imp-nota-lenta {
+        margin: 14px 0 0;
+        padding: 10px 14px;
+        background: #fdf3e2;
+        border-left: 3px solid #e0a94a;
+        border-radius: 0 10px 10px 0;
+        color: #6b4a10;
+        font-size: .86rem;
+        line-height: 1.5;
+    }
 
     .imp-card-head {
         display: flex; align-items: flex-start; gap: 12px;
@@ -289,7 +415,10 @@
     /* ── Formulario ─────────────────────────────────────────────── */
     .imp-fields {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        /* Eran 2 columnas fijas. Con el tercer cargador (Servinte) se pasa a
+           auto-fit: a pantalla ancha caben los tres, y por debajo de ~800px
+           se reacomodan solos sin dejar un campo huérfano en otra fila. */
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
         gap: 18px;
     }
     @media (max-width: 767.98px) {
@@ -328,4 +457,36 @@
     .imp-flash--ok  { background: #edf7f1; border-color: #cfe8db; color: #1f6146; }
     .imp-flash--err { background: #fdeeee; border-color: #f3cdcd; color: #96322f; }
 </style>
+@stop
+
+@section('js')
+<script>
+// Único script de esta pantalla, y existe por una razón concreta: el cargue de
+// Servinte tarda cerca de un minuto y la aplicación se sirve con un servidor de
+// un solo proceso, así que mientras procesa no responde a nadie. Sin esto, el
+// usuario cree que se colgó, vuelve a hacer clic y dispara un segundo cargue.
+$(function () {
+    var $archivo = $('#archivo_servinte');
+    var $nota    = $('#imp-nota-servinte');
+    var $boton   = $('#imp-enviar');
+
+    // El aviso aparece solo cuando se elige el archivo que de verdad tarda.
+    $archivo.on('change', function () {
+        $nota.toggle(this.files.length > 0);
+    });
+
+    $boton.closest('form').on('submit', function () {
+        var lento = $archivo.length && $archivo[0].files.length > 0;
+
+        $boton.prop('disabled', true).html(
+            '<i class="fas fa-spinner fa-spin mr-1"></i> ' +
+            (lento ? 'Procesando, puede tardar un minuto...' : 'Procesando...')
+        );
+
+        if (lento) {
+            $nota.show();
+        }
+    });
+});
+</script>
 @stop

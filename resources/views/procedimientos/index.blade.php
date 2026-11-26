@@ -248,30 +248,43 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="archivo_epidemiologia">Archivo de Epidemiología <span class="text-danger">*</span></label>
+                            {{-- Ya no es obligatorio: los dos archivos se pueden subir
+                                 por separado. Con `required` el navegador bloqueaba el
+                                 envío cuando solo se quería cargar el de Servinte. --}}
+                            <label for="archivo_epidemiologia">Archivo de Epidemiología</label>
                             <div class="custom-file">
                                 <input type="file"
                                        class="custom-file-input"
                                        id="archivo_epidemiologia"
                                        name="archivo_epidemiologia"
-                                       accept=".txt,.csv,.xlsx,.ods"
-                                       required>
+                                       accept=".txt,.csv,.xlsx,.ods">
                                 <label class="custom-file-label" for="archivo_epidemiologia">Seleccionar archivo...</label>
                             </div>
-                            <small class="form-text text-muted mt-1">TXT separado por tabulaciones, CSV, o Excel (hoja EPIDEMIOLOGIA).</small>
+                            <small class="form-text text-muted mt-1">
+                                TXT separado por tabulaciones, CSV, o Excel (hoja EPIDEMIOLOGIA).
+                                De aquí salen los pacientes.
+                            </small>
                         </div>
 
                         <div class="form-group">
-                            <label for="archivo_proa">Archivo PROA <small class="text-muted">(opcional)</small></label>
+                            <label for="archivo_servinte_proc">Archivo PROA / Servinte <small class="text-muted">(opcional)</small></label>
                             <div class="custom-file">
+                                {{-- Antes era name="archivo_proa" con el TXT de PROA. Ese
+                                     campo ya no lo procesa el importador: los antimicrobianos
+                                     vienen del extracto de Servinte. Sin este cambio el
+                                     archivo se descartaba en silencio y la pantalla decía
+                                     que había salido bien. --}}
                                 <input type="file"
                                        class="custom-file-input"
-                                       id="archivo_proa"
-                                       name="archivo_proa"
-                                       accept=".txt,.csv,.xlsx,.ods">
-                                <label class="custom-file-label" for="archivo_proa">Seleccionar archivo...</label>
+                                       id="archivo_servinte_proc"
+                                       name="archivo_servinte"
+                                       accept=".xlsx,.ods">
+                                <label class="custom-file-label" for="archivo_servinte_proc">Seleccionar archivo...</label>
                             </div>
-                            <small class="form-text text-muted mt-1">TXT separado por |, CSV, o Excel (hoja PROA).</small>
+                            <small class="form-text text-muted mt-1">
+                                Extracto de Servinte (Excel con las hojas Grupo1, Grupo2,
+                                CIe10 y MedicaInsumos). Tarda cerca de un minuto.
+                            </small>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -523,7 +536,7 @@
             });
 
             // Inputs de la importación de epidemiología / PROA
-            $('#archivo_epidemiologia, #archivo_proa').on('change', function () {
+            $('#archivo_epidemiologia, #archivo_servinte_proc').on('change', function () {
                 var fileName = $(this).val().split('\\').pop();
                 $(this).next('.custom-file-label').html(fileName || 'Seleccionar archivo...');
             });

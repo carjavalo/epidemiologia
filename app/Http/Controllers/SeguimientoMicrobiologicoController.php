@@ -17,7 +17,13 @@ class SeguimientoMicrobiologicoController extends Controller
 {
     public function formularioImportacion()
     {
-        return view('seguimiento.importar');
+        return view('seguimiento.importar', [
+            // El extracto de Servinte se cruza con los pacientes por documento,
+            // así que si todavía no hay pacientes no tiene con qué cruzar: su
+            // cargador se muestra deshabilitado hasta que se importe
+            // microbiología, que es de donde salen los pacientes.
+            'hayPacientes' => Paciente::exists(),
+        ]);
     }
 
     /** Extensiones aceptadas para los archivos de importación. */
@@ -29,7 +35,12 @@ class SeguimientoMicrobiologicoController extends Controller
      */
     private const POSICIONES_EPI = [
         'nombre' => 0, 'identificador_unico' => 1, 'fecha_nacimiento' => 2, 'sexo' => 3,
-        'id_historia' => 4, 'tipo_muestra' => 5, 'n_reporte' => 6, 'sede' => 7,
+        // La columna 4 es el código interno del laboratorio, NO la historia
+        // clínica del hospital: se comprobó contra el extracto de SERVINTE que
+        // 208 de 212 valores no coinciden con la historia real (los del LIS
+        // son de 6 dígitos; las historias del hospital, de 7 empezando por 2
+        // o 3). La historia real se recupera de SERVINTE, no de este archivo.
+        'codigo_lis' => 4, 'tipo_muestra' => 5, 'n_reporte' => 6, 'sede' => 7,
         'ubicacion' => 8, 'fecha_toma_muestra' => 9, 'microorganismo' => 10, 'cultivo_num' => 11,
         'sensibles' => 12, 'intermedios' => 13, 'resistentes' => 14, 'marcadores_resistencia' => 15,
         'pais_origen' => 16, 'departamento' => 17, 'municipio' => 18, 'diagnostico_ingreso' => 19,
@@ -41,6 +52,12 @@ class SeguimientoMicrobiologicoController extends Controller
         'tipo_cirugia' => 37, 'clasificacion_cirugia' => 38, 'puntaje_nnis' => 39,
         'revision_equipo' => 40, 'interconsulta_infectologia' => 41, 'fecha_insercion' => 42,
         'fecha_retiro' => 43, 'comentarios' => 44,
+        // El archivo de microbiología no trae una columna fija con la historia
+        // clínica del hospital. Queda declarada sin posición (null) por dos
+        // razones: para que filaAsociativa() siempre devuelva la clave, y para
+        // poder recogerla si el laboratorio llega a mandar una columna
+        // titulada "HISTORIA CLINICA" (ver MAPA_EPI).
+        'id_historia' => null,
     ];
 
     /**
@@ -59,8 +76,21 @@ class SeguimientoMicrobiologicoController extends Controller
         'FECHA NACIMIENTO' => 'fecha_nacimiento',
         'FECHA DE NACIMIENTO' => 'fecha_nacimiento',
         'SEXO' => 'sexo',
-        'CODIGO PACIENTE HISTORIA CLINICA' => 'id_historia',
-        'CODIGO DEL PACIENTE' => 'id_historia',
+        // Las cuatro formas en que el Excel de Epicenter titula la columna del
+        // código interno del laboratorio. Ninguna es la historia clínica del
+        // hospital, por más que el título diga "HC": todas van a codigo_lis.
+        // "CODIGO PACIENTE HC" es el título de la plantilla que el propio
+        // repositorio entrega al laboratorio
+        // (plantillas_importacion/PLANTILLA_epidemiologia.txt, columna 5) y
+        // hasta ahora NO estaba en este mapa: un archivo hecho con la
+        // plantilla oficial dejaba el campo en null.
+        'CODIGO PACIENTE HISTORIA CLINICA' => 'codigo_lis',
+        'CODIGO DEL PACIENTE' => 'codigo_lis',
+        'CODIGO PACIENTE HC' => 'codigo_lis',
+        'CODIGO PACIENTE' => 'codigo_lis',
+        // Este sí es la historia clínica real del hospital. Se respeta: es la
+        // única vía por la que una historia de verdad puede entrar desde un
+        // archivo de microbiología.
         'HISTORIA CLINICA' => 'id_historia',
         'TIPO Y ZONA MUESTRA' => 'tipo_muestra',
         'TIPO Y ZONA' => 'tipo_muestra',
@@ -164,7 +194,9 @@ class SeguimientoMicrobiologicoController extends Controller
             if (!empty($mapa)) {
                 $out[$campo] = isset($mapa[$campo]) ? ($campos[$mapa[$campo]] ?? null) : null;
             } else {
-                $out[$campo] = $campos[$pos] ?? null;
+                // Un campo declarado sin posición fija (null) no existe en el
+                // layout por columnas: solo puede llegar por encabezado.
+                $out[$campo] = $pos === null ? null : ($campos[$pos] ?? null);
             }
         }
 
@@ -185,11 +217,127 @@ class SeguimientoMicrobiologicoController extends Controller
         };
     }
 
+    /**
+     * Lo que SERVINTE aportó al bloque de epidemiología. Lo llena
+     * procesarServinte() y lo lee importar() para mostrarlo en la tarjeta.
+     *
+     * @var array<string,mixed>|null
+     */
+    private ?array $epidemiologiaServinte = null;
+
+    /**
+     * Carga el extracto crudo de SERVINTE y proyecta sus antimicrobianos sobre
+     * deta_procedimientos, que es la tabla del bloque PROA.
+     *
+     * Usa el mismo código que el comando `servintec:importar`, para que consola
+     * y página no se separen. Devuelve el resultado con la MISMA forma que
+     * tenía la importación de PROA, así que la tarjeta de PROA lo muestra sin
+     * cambios: no hay bloque nuevo, son los mismos campos con otra fuente.
+     *
+     * Nunca lanza excepción: si algo falla lo devuelve en 'error'. Importa
+     * porque APP_DEBUG está activo y una excepción suelta le pintaría al
+     * personal clínico un volcado técnico con datos de conexión.
+     *
+     * @return array<string,mixed>
+     */
+    private function procesarServinte(\Illuminate\Http\UploadedFile $archivo): array
+    {
+        $vacio = [
+            'procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0,
+            'omitidos' => 0, 'avisos' => [],
+        ];
+        $ruta = null;
+
+        try {
+            // Se guarda en disco antes de leerlo: el temporal de PHP puede
+            // desaparecer y el importador necesita una ruta estable para
+            // recorrer las cuatro hojas.
+            $relativa = $archivo->store('servintec');
+            $ruta = \Illuminate\Support\Facades\Storage::path($relativa);
+
+            // Se pasa el nombre con el que la persona subió el archivo: $ruta
+            // apunta a un temporal con nombre generado, y la bitácora quedaría
+            // sin rastro de qué archivo produjo el cargue.
+            $carga = (new \App\Support\ImportadorServintec())->importar(
+                $ruta, [], false, 0, $archivo->getClientOriginalName()
+            );
+
+            if (! $carga['ok']) {
+                Log::error('Importando Servinte: '.$carga['error']);
+
+                return array_merge($vacio, [
+                    'error'  => $carga['error'],
+                    'avisos' => $carga['avisos'],
+                ]);
+            }
+
+            // Si no se reconoció NINGUNA hoja, el archivo no es el extracto de
+            // Servinte: lo más probable es que se subiera en el campo
+            // equivocado. El importador no lo considera un error (una hoja
+            // ausente es normal), pero aquí sí hay que pararlo: si no, el
+            // usuario vería "procesado correctamente" sobre un archivo que no
+            // aportó nada.
+            if (($carga['totales']['filas'] ?? 0) === 0) {
+                return array_merge($vacio, [
+                    'error'  => 'El archivo no parece el extracto de Servinte: no se reconoció '
+                                .'ninguna de sus hojas (se esperan Grupo1, Grupo2, CIe10 y '
+                                .'MedicaInsumos). Revisa que no lo hayas subido en el campo equivocado.',
+                    'avisos' => $carga['avisos'],
+                ]);
+            }
+
+            // Las órdenes de medicamento se vuelven filas de
+            // deta_procedimientos, una por administración, igual que antes.
+            $proa = \App\Support\ProyeccionServinte::proyectarProa($carga['carga_id']);
+
+            // Y el bloque de epidemiología recibe lo que el extracto sí puede
+            // dar: asegurador y municipio (por documento), y servicio, fecha de
+            // ingreso, egreso y diagnóstico de ingreso (por atención).
+            // La microbiología no viene en el extracto: sigue siendo de Epicenter.
+            $this->epidemiologiaServinte = \App\Support\ProyeccionServinte::proyectarEpidemiologia();
+
+            return [
+                'procesados'   => $proa['procesados'],
+                'actualizados' => $proa['actualizados'],
+                'sinPaciente'  => $proa['sinPaciente'],
+                'omitidos'     => $proa['omitidos'],
+                // El periodo se muestra junto al título de la tarjeta PROA.
+                'corte_desde'  => $carga['corte_desde'],
+                'corte_hasta'  => $carga['corte_hasta'],
+                'avisos'       => array_merge($carga['avisos'], $proa['avisos']),
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Error importando Servinte: '.$e->getMessage());
+            Log::error($e->getTraceAsString());
+
+            return array_merge($vacio, ['error' => $e->getMessage()]);
+        } finally {
+            // La ruta queda anotada en servintec_cargas como referencia, pero
+            // no hace falta guardar 10 MB por cada cargue.
+            if ($ruta !== null && is_file($ruta)) {
+                @unlink($ruta);
+            }
+        }
+    }
+
     public function importar(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'archivo_epidemiologia' => ['required', 'file', $this->reglaExtension()],
-            'archivo_proa' => ['nullable', 'file', $this->reglaExtension()],
+            // Los dos son opcionales POR SEPARADO, pero hay que mandar al menos
+            // uno. Antes epidemiología era obligatorio, y eso forzaba a subir
+            // los dos archivos en el mismo envío: juntos pasan de los 40 MB de
+            // post_max_size y el servidor rechaza la petición entera.
+            'archivo_epidemiologia' => ['required_without:archivo_servinte', 'nullable', 'file', $this->reglaExtension()],
+            // Reemplaza al TXT de PROA: esos datos ahora vienen del extracto de
+            // SERVINTE y llenan los mismos campos del bloque PROA. Es el que más
+            // pesa (unos 10 MB) y el que más tarda, así que se procesa aparte,
+            // después de confirmar la importación de epidemiología.
+            'archivo_servinte' => ['nullable', 'file', $this->reglaExtension()],
+        ], [
+            // El mensaje por defecto sale en inglés y nombrando los campos del
+            // formulario; este le dice a la persona qué tiene que hacer.
+            'archivo_epidemiologia.required_without' =>
+                'Selecciona al menos un archivo: el de epidemiología, el de Servinte, o los dos.',
         ]);
 
         if ($validator->fails()) {
@@ -204,17 +352,47 @@ class SeguimientoMicrobiologicoController extends Controller
         DB::beginTransaction();
 
         try {
-            // En un libro de Excel se busca la hoja por nombre; si no existe, se usa la primera.
-            $filasEpidemiologia = $this->leerFilas($request->file('archivo_epidemiologia'), 'EPIDEMIOLOGIA');
-            $resultadoEpidemiologia = $this->procesarEpidemiologia($filasEpidemiologia);
+            $resultadoEpidemiologia = ['procesados' => 0, 'pacientesCreados' => 0,
+                                       'seguimientosCreados' => 0, 'omitidos' => 0, 'avisos' => []];
 
-            $resultadoProa = ['procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0, 'omitidos' => 0, 'avisos' => []];
-            if ($request->hasFile('archivo_proa')) {
-                $filasProa = $this->leerFilas($request->file('archivo_proa'), 'PROA');
-                $resultadoProa = $this->procesarProa($filasProa);
+            if ($request->hasFile('archivo_epidemiologia')) {
+                // En un libro de Excel se busca la hoja por nombre; si no existe, se usa la primera.
+                $filasEpidemiologia = $this->leerFilas($request->file('archivo_epidemiologia'), 'EPIDEMIOLOGIA');
+                $resultadoEpidemiologia = $this->procesarEpidemiologia($filasEpidemiologia);
             }
 
+            // El bloque PROA ya no se alimenta del TXT de PROA sino del extracto
+            // de SERVINTE, que se procesa después del commit (ver más abajo).
+            $resultadoProa = ['procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0, 'omitidos' => 0, 'avisos' => []];
+
             DB::commit();
+
+            // ── SERVINTE, después del commit y a propósito ─────────────────
+            // El extracto crudo son ~120.000 filas. Si entrara en la
+            // transacción de arriba, la base quedaría bloqueada durante todo
+            // el cargue y un fallo en la última hoja revertiría la importación
+            // de epidemiología que ya terminó bien. Por eso va aparte: sus
+            // tablas usan upsert contra su llave única, así que repetir el
+            // cargue es seguro y no duplica nada.
+            //
+            // El resultado alimenta la tarjeta PROA: no hay bloque nuevo,
+            // porque son los mismos campos de siempre con otra fuente.
+            $falloServinte = null;
+
+            if ($request->hasFile('archivo_servinte')) {
+                $resultadoProa = $this->procesarServinte($request->file('archivo_servinte'));
+                $falloServinte = $resultadoProa['error'] ?? null;
+            }
+
+            // Lo que Servinte aportó al bloque de epidemiología se muestra en
+            // su propia tarjeta, junto a lo que trajo el archivo de Epicenter.
+            if ($this->epidemiologiaServinte !== null) {
+                $resultadoEpidemiologia['servinte'] = $this->epidemiologiaServinte;
+                $resultadoEpidemiologia['avisos'] = array_merge(
+                    $resultadoEpidemiologia['avisos'] ?? [],
+                    $this->epidemiologiaServinte['avisos']
+                );
+            }
 
             // Filas que se omitieron o recortaron: se informan sin bloquear la
             // importación, indicando de qué archivo viene cada una.
@@ -229,8 +407,17 @@ class SeguimientoMicrobiologicoController extends Controller
             Actividad::registrar([
                 'tipo'        => 'importacion',
                 'accion'      => 'importar',
+                // El campo se llama archivo_servinte desde que PROA dejó de
+                // cargarse por su TXT. Con el nombre viejo esta condición era
+                // siempre falsa y la bitácora no registraba ningún cargue de
+                // PROA: se perdía el rastro de qué importación metió las dosis.
                 'descripcion' => "Importó archivos de seguimiento microbiológico (epidemiología: {$epiProc} registro(s)"
-                                 . ($request->hasFile('archivo_proa') ? ", PROA: {$proaProc} registro(s)" : '') . ').',
+                                 . ($request->hasFile('archivo_servinte')
+                                     ? ", PROA desde Servinte: {$proaProc} orden(es)"
+                                       . (isset($resultadoProa['corte_desde'])
+                                           ? " del {$resultadoProa['corte_desde']} al {$resultadoProa['corte_hasta']}"
+                                           : '')
+                                     : '') . ').',
             ]);
 
             $mensaje = 'Archivos procesados correctamente.';
@@ -242,7 +429,16 @@ class SeguimientoMicrobiologicoController extends Controller
                 $mensaje .= ' Se detectaron ' . $cursosNuevos . ' curso(s) nuevo(s) de antibiótico (ver la campana de notificaciones).';
             }
 
-            return redirect()->back()->with('success', $mensaje)
+            // Si Servinte falló, la importación de epidemiología ya se guardó:
+            // no se pierde nada, pero hay que decirlo claro en vez de dar un
+            // "procesado correctamente".
+            if ($falloServinte !== null) {
+                $mensaje = 'Epidemiología se procesó bien, pero el extracto de Servinte falló: '
+                    . $falloServinte;
+            }
+
+            return redirect()->back()
+                ->with($falloServinte !== null ? 'error' : 'success', $mensaje)
                 ->with('resultado_epidemiologia', $resultadoEpidemiologia)
                 ->with('resultado_proa', $resultadoProa)
                 ->with('avisos_importacion', $avisos);
@@ -459,7 +655,8 @@ class SeguimientoMicrobiologicoController extends Controller
             $quien = $this->etiquetaPaciente(
                 $this->limpiarNombre($f['nombre'] ?? null),
                 $f['identificador_unico'] ?? null,
-                $f['id_historia'] ?? null
+                $f['id_historia'] ?? null,
+                $f['codigo_lis'] ?? null
             );
 
             // Una fila defectuosa no debe tumbar el resto de la importación.
@@ -470,7 +667,9 @@ class SeguimientoMicrobiologicoController extends Controller
             //  1: ID del paciente            (cédula / identificador)
             //  2: Fecha de nacimiento
             //  3: Sexo                       (Masculino / Femenino)
-            //  4: Código del paciente        (historia clínica)
+            //  4: Código del paciente        (código interno del LABORATORIO,
+            //                                 NO la historia clínica: ver
+            //                                 POSICIONES_EPI)
             //  5: Tipo y zona                (tipo de muestra)
             //  6: N° de acceso               (n_reporte)
             //  7: ID del cliente de la muestra (sede / institución)
@@ -493,7 +692,13 @@ class SeguimientoMicrobiologicoController extends Controller
                 'identificador_unico'    => $identificadorUnico,
                 'fecha_nacimiento'       => $this->normalizarFecha($f['fecha_nacimiento']),
                 'sexo'                   => $this->normalizarSexo($f['sexo']),
-                'id_historia'            => $this->limpiarValor($f['id_historia']),
+                // El código del laboratorio y la historia clínica del hospital
+                // son dos cosas distintas y van a campos distintos. La
+                // historia solo llega aquí si el archivo trae una columna
+                // titulada "HISTORIA CLINICA"; lo normal es que la recupere
+                // SERVINTE (ver App\Support\ResolucionServinte).
+                'codigo_lis'             => $this->limpiarValor($f['codigo_lis'] ?? null),
+                'id_historia'            => $this->limpiarValor($f['id_historia'] ?? null),
                 // El tipo de muestra y el servicio llegan escritos de mil maneras:
                 // se convierten al valor estandarizado si hay equivalencia, y si
                 // no, entran tal cual y aparecen en Equivalencias > Pendientes.
@@ -565,15 +770,32 @@ class SeguimientoMicrobiologicoController extends Controller
             if (isset($cachePacientes[$clavePaciente])) {
                 $paciente = $cachePacientes[$clavePaciente];
             } else {
-                $paciente = Paciente::updateOrCreate(
-                    ['identificador_unico' => $datos['identificador_unico']],
-                    [
-                        'nombre'           => $datos['nombre'],
-                        'id_historia'      => $datos['id_historia'],
-                        'fecha_nacimiento' => $datos['fecha_nacimiento'],
-                        'sexo'             => $datos['sexo'],
-                    ]
+                // No pisar con vacío (misma regla que la guarda de más abajo,
+                // pero sobre el maestro de pacientes).
+                //
+                // Antes esto era un updateOrCreate que escribía siempre, y por
+                // eso el campo de historia clínica aparecía vacío en la
+                // cabecera: la plantilla oficial que usa el laboratorio titula
+                // esa columna "Codigo paciente (HC)", un encabezado que no
+                // estaba en MAPA_EPI, así que el valor llegaba en null y el
+                // updateOrCreate BORRABA lo que ya hubiera. Ahora un dato
+                // ausente conserva lo que exista, que es sobre todo lo que
+                // recupera SERVINTE.
+                $paciente = Paciente::firstOrNew(
+                    ['identificador_unico' => $datos['identificador_unico']]
                 );
+
+                foreach (['nombre', 'id_historia', 'codigo_lis', 'fecha_nacimiento', 'sexo'] as $campo) {
+                    $valor = $datos[$campo] ?? null;
+
+                    if (($valor === null || $valor === '') && filled($paciente->{$campo})) {
+                        continue;
+                    }
+
+                    $paciente->{$campo} = $valor;
+                }
+
+                $paciente->save();
 
                 if ($paciente->wasRecentlyCreated) {
                     $pacientesCreados++;
@@ -596,8 +818,12 @@ class SeguimientoMicrobiologicoController extends Controller
             // RESISTENTES / MARCADORES se usan en PROA y NO se pueden perder.
             // Si el registro ya tiene valor y la fila entrante trae el campo vacío,
             // se conserva el valor existente (no se pisa con vacío).
+            // id_historia y codigo_lis entran en la misma regla: la historia la
+            // alimenta SERVINTE y no se puede perder porque una fila de micro
+            // llegue sin ella.
             if ($registro->exists) {
-                foreach (['cultivo_num', 'sensibles', 'intermedios', 'resistentes', 'marcadores_resistencia'] as $campo) {
+                foreach (['cultivo_num', 'sensibles', 'intermedios', 'resistentes', 'marcadores_resistencia',
+                          'id_historia', 'codigo_lis'] as $campo) {
                     $nuevo = $payload[$campo] ?? null;
                     if (($nuevo === null || $nuevo === '') && filled($registro->{$campo})) {
                         unset($payload[$campo]);
@@ -765,6 +991,7 @@ class SeguimientoMicrobiologicoController extends Controller
                         'paciente_id' => $paciente->id,
                         'nombre' => $paciente->nombre,
                         'id_historia' => $paciente->id_historia,
+                        'codigo_lis' => $paciente->codigo_lis,
                         'fecha_nacimiento' => $paciente->fecha_nacimiento,
                         'sexo' => $paciente->sexo,
                         'identificador_unico' => $paciente->identificador_unico,
@@ -1021,11 +1248,12 @@ class SeguimientoMicrobiologicoController extends Controller
      * Etiqueta legible del paciente, para poder ubicar la fila en el archivo
      * de origen sin depender solo del número de línea.
      */
-    private function etiquetaPaciente($nombre, $documento, $historia): string
+    private function etiquetaPaciente($nombre, $documento, $historia, $codigoLis = null): string
     {
         $nombre    = trim((string) $nombre);
         $documento = trim((string) $documento);
         $historia  = trim((string) $historia);
+        $codigoLis = trim((string) $codigoLis);
 
         $identificadores = [];
         if ($documento !== '') {
@@ -1033,6 +1261,12 @@ class SeguimientoMicrobiologicoController extends Controller
         }
         if ($historia !== '') {
             $identificadores[] = 'HC ' . $historia;
+        }
+        // Se rotula "LIS" y no "HC": es el código interno del laboratorio.
+        // Antes el aviso decía «HC 130490» y confundía a quien importa,
+        // porque ese número no es la historia clínica del hospital.
+        if ($codigoLis !== '') {
+            $identificadores[] = 'LIS ' . $codigoLis;
         }
 
         $partes = [];
