@@ -290,11 +290,21 @@ class SeguimientoMicrobiologicoController extends Controller
             // deta_procedimientos, una por administración, igual que antes.
             $proa = \App\Support\ProyeccionServinte::proyectarProa($carga['carga_id']);
 
-            // Y el bloque de epidemiología recibe lo que el extracto sí puede
-            // dar: asegurador y municipio (por documento), y servicio, fecha de
-            // ingreso, egreso y diagnóstico de ingreso (por atención).
+            // El extracto es el proveedor de los datos complementarios del
+            // paciente: historia clínica, tipo de documento, sexo, nacimiento,
+            // asegurador y procedencia van al maestro de pacientes (y se crean
+            // los pacientes que no existían), y de ahí a sus muestras.
+            $complementos = \App\Support\ComplementosServinte::aplicar();
+
+            // Y el bloque de epidemiología recibe lo que depende de la
+            // atención: servicio, fecha de ingreso y diagnóstico de ingreso.
             // La microbiología no viene en el extracto: sigue siendo de Epicenter.
             $this->epidemiologiaServinte = \App\Support\ProyeccionServinte::proyectarEpidemiologia();
+            $this->epidemiologiaServinte['complementos'] = $complementos;
+            $this->epidemiologiaServinte['avisos'] = array_merge(
+                $complementos['avisos'],
+                $this->epidemiologiaServinte['avisos']
+            );
 
             return [
                 'procesados'   => $proa['procesados'],
@@ -830,6 +840,12 @@ class SeguimientoMicrobiologicoController extends Controller
                     }
                 }
             }
+
+            // Lo que el maestro ya sabe del paciente (historia, tipo de
+            // documento, asegurador, procedencia: casi todo de SERVINTE) llena
+            // los campos que la muestra trae vacíos. Así una muestra nueva no
+            // nace sin datos complementarios que la base ya conoce.
+            $payload = \App\Support\ComplementosServinte::heredarDelPaciente($payload, $registro, $paciente);
 
             $registro->fill($payload)->save();
 

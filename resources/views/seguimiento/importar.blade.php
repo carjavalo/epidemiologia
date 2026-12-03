@@ -87,18 +87,27 @@
                          archivo de Epicenter trae la microbiología; Servinte trae
                          el resto (asegurador, municipio, servicio, estancia). --}}
                     @if(session()->has('resultado_epidemiologia.servinte'))
-                        @php $sv = session('resultado_epidemiologia.servinte'); @endphp
+                        @php
+                            $sv = session('resultado_epidemiologia.servinte');
+                            $cp = $sv['complementos'] ?? null;
+                        @endphp
                         <p class="imp-card-sub mt-3 mb-0">
                             <strong>Desde Servinte:</strong>
-                            {{ number_format($sv['pacientes'], 0, ',', '.') }} registro(s) recibieron
-                            asegurador y municipio;
+                            @if($cp && $cp['ok'])
+                                {{ number_format($cp['complementados'], 0, ',', '.') }} paciente(s) existentes
+                                completaron sus datos (historia clínica, tipo de documento, asegurador,
+                                procedencia) y {{ number_format($cp['nuevos'], 0, ',', '.') }} paciente(s)
+                                nuevos se agregaron a la base;
+                                {{ number_format($cp['seguimientos'], 0, ',', '.') }} registro(s) de
+                                microbiología llenaron sus campos vacíos.
+                            @endif
                             @if($sv['atenciones'] > 0)
-                                {{ number_format($sv['atenciones'], 0, ',', '.') }} quedaron amarrados a
-                                una atención y recibieron servicio, fecha de ingreso, egreso y
+                                {{ number_format($sv['atenciones'], 0, ',', '.') }} registro(s) quedaron
+                                amarrados a una atención y recibieron servicio, fecha de ingreso y
                                 diagnóstico de ingreso.
                             @else
-                                ninguno se pudo amarrar a una atención, así que el servicio y la
-                                estancia quedaron pendientes.
+                                Ningún registro se pudo amarrar a una atención, así que el servicio y
+                                la estancia quedaron pendientes.
                             @endif
                         </p>
                     @endif

@@ -433,9 +433,13 @@ class ProyeccionServinte
      *
      * QUE SI PUEDE, y es lo que hace este metodo:
      *
-     *   nivel PACIENTE (solo necesita el documento, funciona siempre)
-     *     asegurador          <- grupo1.eapb
-     *     municipio           <- grupo1.municipio_nombre
+     *   nivel PACIENTE: ya no se hace aqui. Asegurador, procedencia, historia,
+     *     tipo de documento, sexo y nacimiento los escribe
+     *     ComplementosServinte en el maestro de pacientes y de ahi en las
+     *     muestras, con los nombres DIVIPOLA que entiende el formulario.
+     *     Antes este metodo escribia el municipio con el nombre de Servinte
+     *     ("CALI") y sin departamento, y el selector de Procedencia no lo
+     *     reconocia.
      *
      *   nivel ATENCION (necesita saber en que episodio fue la muestra)
      *     ubicacion           <- el servicio donde estaba el dia de la toma
@@ -446,7 +450,7 @@ class ProyeccionServinte
      * (VIVO / MUERTO / N/A), no una fecha. Servinte solo trae la fecha de
      * egreso, que es otra cosa.
      *
-     * Ninguno de los seis campos pisa un dato que ya exista: todos son campos
+     * Ninguno de los tres campos pisa un dato que ya exista: todos son campos
      * del formulario y el equipo los digita a mano.
      *
      * Los de nivel atencion dependen de que el extracto cubra la fecha de la
@@ -455,7 +459,7 @@ class ProyeccionServinte
      * queda listo y se llena solo cuando llegue el extracto del periodo
      * correcto.
      *
-     * @return array{pacientes:int, atenciones:int, campos:array<string,int>, avisos:array<string>}
+     * @return array{atenciones:int, campos:array<string,int>, avisos:array<string>}
      */
     public static function proyectarEpidemiologia(): array
     {
@@ -463,62 +467,40 @@ class ProyeccionServinte
         $avisos = [];
 
         if (! $resolvedor->hayExtracto()) {
-            return ['pacientes' => 0, 'atenciones' => 0, 'campos' => [],
+            return ['atenciones' => 0, 'campos' => [],
                     'avisos' => ['No hay extracto de Servinte cargado.']];
         }
 
-        // Datos de nivel paciente: uno por documento. Se toma el episodio mas
-        // reciente, que es el que tiene la EPS vigente.
-        $porDocumento = [];
-
-        DB::table('servintec_grupo1')
-            ->select('documento_norm', 'eapb', 'municipio_nombre')
+        // Documentos que estan en el extracto: los demas no se pueden anclar
+        // y se saltan sin preguntarle al resolvedor.
+        $enExtracto = DB::table('servintec_grupo1')
             ->whereNotNull('documento_norm')
-            ->orderBy('episodio')
-            ->chunk(5000, function ($filas) use (&$porDocumento) {
-                foreach ($filas as $f) {
-                    $porDocumento[$f->documento_norm] = $f;
-                }
-            });
+            ->distinct()
+            ->pluck('documento_norm')
+            ->flip()
+            ->all();
 
         $dxIngreso = self::diagnosticoDeIngresoPorEpisodio();
         $episodios = self::ventanaPorEpisodio();
 
-        $campos = ['asegurador' => 0, 'municipio' => 0, 'ubicacion' => 0,
-                   'fecha_ingreso_hosp' => 0, 'diagnostico_ingreso' => 0];
-        $pacientes = 0;
+        $campos = ['ubicacion' => 0, 'fecha_ingreso_hosp' => 0, 'diagnostico_ingreso' => 0];
         $atenciones = 0;
 
         // Se traen los valores actuales porque NO se pisa lo que ya tiene dato:
-        // estos seis son campos del formulario y el equipo los digita a mano.
+        // estos tres son campos del formulario y el equipo los digita a mano.
         // Es la misma regla que usa el importador de micro sobre pacientes.
         foreach (DB::table('seguimiento_microbiologico')
-            ->select('id', 'identificador_unico', 'fecha_toma_muestra',
-                     'asegurador', 'municipio', 'ubicacion',
+            ->select('id', 'identificador_unico', 'fecha_toma_muestra', 'ubicacion',
                      'fecha_ingreso_hosp', 'diagnostico_ingreso')
             ->cursor() as $s) {
 
             $doc = Identidad::documentoCruzable($s->identificador_unico);
 
-            if ($doc === null || ! isset($porDocumento[$doc])) {
+            if ($doc === null || ! isset($enExtracto[$doc])) {
                 continue;
             }
 
             $cambios = [];
-            $g1 = $porDocumento[$doc];
-
-            // ── nivel paciente ──
-            if (blank($s->asegurador) && filled($g1->eapb)) {
-                $cambios['asegurador'] = mb_substr($g1->eapb, 0, 255);
-            }
-
-            if (blank($s->municipio) && filled($g1->municipio_nombre)) {
-                $cambios['municipio'] = mb_substr($g1->municipio_nombre, 0, 150);
-            }
-
-            if ($cambios !== []) {
-                $pacientes++;
-            }
 
             // ── nivel atencion: hay que saber en que episodio fue la muestra ──
             $anclaje = $resolvedor->anclar($s->identificador_unico, $s->fecha_toma_muestra);
@@ -597,7 +579,6 @@ class ProyeccionServinte
             .'siguen llegando del archivo de Epicenter.';
 
         return [
-            'pacientes'  => $pacientes,
             'atenciones' => $atenciones,
             'campos'     => $campos,
             'avisos'     => $avisos,

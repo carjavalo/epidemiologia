@@ -20,10 +20,19 @@ class Paciente extends Model
         'sexo',
         'identificador_unico',
         'tipo_identificacion',
+        // Datos complementarios que aporta SERVINTE y que cada muestra del
+        // paciente hereda (ver App\Support\ComplementosServinte).
+        'asegurador',
+        'departamento',
+        'municipio',
+        // 'servinte' si el paciente lo creo el extracto de SERVINTE.
+        'origen',
+        'servinte_corte',
     ];
 
     protected $casts = [
         'fecha_nacimiento' => 'date',
+        'servinte_corte'   => 'date',
     ];
 
     public function seguimientos()

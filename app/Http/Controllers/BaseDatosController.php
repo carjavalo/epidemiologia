@@ -126,6 +126,12 @@ class BaseDatosController extends Controller
                 'sexo'                => 'Sexo del paciente (M / F).',
                 'identificador_unico' => 'Número de documento de identidad (cédula, TI, CE…).',
                 'tipo_identificacion' => 'Tipo de documento (CC, TI, CE, RC…).',
+                'codigo_lis'          => 'Código interno del laboratorio (LIS/Epicenter). No es la historia clínica.',
+                'asegurador'          => 'Asegurador/EAPB vigente según el último extracto de Servinte. Las muestras nuevas lo heredan.',
+                'departamento'        => 'Departamento de procedencia (nombre DIVIPOLA), según Servinte.',
+                'municipio'           => 'Municipio de procedencia (nombre DIVIPOLA), según Servinte.',
+                'origen'              => '«servinte» si el paciente lo creó el extracto de Servinte (aún sin muestras); vacío si llegó por microbiología.',
+                'servinte_corte'      => 'Fecha de corte del extracto de Servinte que aportó el asegurador y la procedencia.',
             ] + $timestamps,
 
             'seguimiento_microbiologico' => [
