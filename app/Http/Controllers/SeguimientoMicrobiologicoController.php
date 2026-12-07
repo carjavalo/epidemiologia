@@ -207,12 +207,12 @@ class SeguimientoMicrobiologicoController extends Controller
      * Regla de validación por extensión (más fiable que `mimes` para xlsx,
      * cuyo mime real es application/zip).
      */
-    private function reglaExtension(): \Closure
+    private function reglaExtension(array $extensiones = self::EXTENSIONES): \Closure
     {
-        return function ($attribute, $value, $fail) {
+        return function ($attribute, $value, $fail) use ($extensiones) {
             $ext = strtolower($value->getClientOriginalExtension());
-            if (!in_array($ext, self::EXTENSIONES, true)) {
-                $fail('El archivo debe ser .' . implode(', .', self::EXTENSIONES));
+            if (!in_array($ext, $extensiones, true)) {
+                $fail('El archivo debe ser .' . implode(', .', $extensiones));
             }
         };
     }
@@ -458,6 +458,184 @@ class SeguimientoMicrobiologicoController extends Controller
             Log::error($e->getTraceAsString());
 
             return redirect()->back()->with('error', 'Error al procesar archivos: '.$e->getMessage())->withInput();
+        }
+    }
+
+    /**
+     * Hojas del extracto que hacen falta para los datos complementarios:
+     * Grupo1 trae la identidad del paciente (historia, documento, sexo,
+     * nacimiento, asegurador, municipio), Grupo2 las estancias y el periodo
+     * del extracto, y CIe10 el diagnóstico de ingreso. MedicaInsumos (las
+     * ~67.000 órdenes de medicamento) es solo para PROA y es lo que hace lento
+     * el cargue completo, así que aquí se salta.
+     */
+    private const HOJAS_COMPLEMENTOS = ['grupo1', 'grupo2', 'cie10'];
+
+    /**
+     * Paso 1 de los datos complementarios: sube el extracto y muestra qué
+     * cambiaría, SIN tocar pacientes ni muestras.
+     *
+     * Lo único que escribe son las tablas crudas servintec_*, que son copia
+     * del archivo (upsert por llave, repetir no duplica). Sobre ellas corre
+     * ComplementosServinte en modo simulación y el resultado se muestra en la
+     * página con un botón para aplicarlo (paso 2).
+     */
+    public function revisarComplementos(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            // Solo Excel: el extracto de Servinte es un libro con varias hojas.
+            'archivo_complementos' => ['required', 'file', $this->reglaExtension(['xlsx', 'ods'])],
+        ], [
+            'archivo_complementos.required' => 'Selecciona el extracto de Servinte (.xlsx).',
+        ]);
+
+        if ($validator->fails()) {
+            return redirect()->back()->withErrors($validator);
+        }
+
+        @set_time_limit(0);
+        @ini_set('memory_limit', '1024M');
+
+        $archivo = $request->file('archivo_complementos');
+        $ruta = null;
+
+        try {
+            $ruta = \Illuminate\Support\Facades\Storage::path($archivo->store('servintec'));
+
+            $carga = (new \App\Support\ImportadorServintec())->importar(
+                $ruta, self::HOJAS_COMPLEMENTOS, false, 0, $archivo->getClientOriginalName()
+            );
+
+            if (! $carga['ok']) {
+                Log::error('Datos complementarios, cargando Servinte: '.$carga['error']);
+
+                return redirect()->back()->with('error',
+                    'No se pudo leer el extracto de Servinte: '.$carga['error']);
+            }
+
+            // Sin Grupo1 no hay identidad de pacientes que complementar: lo más
+            // probable es que se haya subido otro archivo.
+            if (($carga['hojas']['grupo1']['filas'] ?? 0) === 0) {
+                return redirect()->back()->with('error',
+                    'El archivo no parece el extracto de Servinte: no trae la hoja Grupo1 '
+                    .'(identificación de los pacientes). No se cambió nada.');
+            }
+
+            $simulacion = \App\Support\ComplementosServinte::aplicar(true);
+
+            if (! $simulacion['ok']) {
+                return redirect()->back()->with('error',
+                    'No se pudo revisar el extracto: '.implode(' ', $simulacion['avisos']));
+            }
+
+            return redirect()->back()->with('complementos_revision', array_merge($simulacion, [
+                // El paso 2 confirma contra esta carga: si entre tanto alguien
+                // sube otro extracto, lo aplicado ya no sería lo que se revisó.
+                'carga_id'    => $carga['carga_id'],
+                'archivo'     => $archivo->getClientOriginalName(),
+                'corte_desde' => $carga['corte_desde'],
+                'corte_hasta' => $carga['corte_hasta'],
+                'avisos'      => array_merge($carga['avisos'], $simulacion['avisos']),
+            ]));
+        } catch (\Throwable $e) {
+            Log::error('Error revisando datos complementarios de Servinte: '.$e->getMessage());
+            Log::error($e->getTraceAsString());
+
+            return redirect()->back()->with('error',
+                'Error al revisar el extracto de Servinte: '.$e->getMessage().' No se cambió nada.');
+        } finally {
+            if ($ruta !== null && is_file($ruta)) {
+                @unlink($ruta);
+            }
+        }
+    }
+
+    /**
+     * Paso 2 de los datos complementarios: escribe lo que se revisó en el
+     * paso 1. No vuelve a subir el archivo: usa el extracto que ya quedó en
+     * las tablas servintec_*.
+     *
+     * Llena los vacíos del maestro de pacientes (historia, tipo de documento,
+     * sexo, nacimiento, asegurador, procedencia), crea los pacientes que no
+     * existían y pasa esos datos a sus muestras. Después amarra las muestras a
+     * su atención para el servicio, la fecha y el diagnóstico de ingreso.
+     */
+    public function aplicarComplementos(Request $request)
+    {
+        $cargaId = (int) $request->input('carga_id');
+
+        $ultima = DB::table('servintec_cargas')
+            ->where('estado', 'completada')
+            ->latest('id')
+            ->value('id');
+
+        if ($cargaId <= 0 || (int) $ultima !== $cargaId) {
+            return redirect()->route('seguimiento.importar')->with('error',
+                'Después de la revisión se cargó otro extracto de Servinte. '
+                .'Vuelve a subir el archivo para revisarlo antes de aplicar. No se cambió nada.');
+        }
+
+        @set_time_limit(0);
+        @ini_set('memory_limit', '1024M');
+
+        try {
+            $resultado = \App\Support\ComplementosServinte::aplicar();
+
+            if (! $resultado['ok']) {
+                return redirect()->route('seguimiento.importar')->with('error',
+                    'No se pudieron aplicar los datos complementarios: '.implode(' ', $resultado['avisos']));
+            }
+
+            // Va después y fuera de la transacción de los complementos: si
+            // fallara, los pacientes ya quedaron completos y se avisa aparte.
+            $atencion = ['atenciones' => 0, 'campos' => [], 'avisos' => []];
+            $falloAtencion = null;
+
+            try {
+                $atencion = \App\Support\ProyeccionServinte::proyectarEpidemiologia();
+            } catch (\Throwable $e) {
+                Log::error('Datos complementarios, amarrando atenciones: '.$e->getMessage());
+                $falloAtencion = $e->getMessage();
+            }
+
+            $resultado['atenciones'] = $atencion['atenciones'];
+            $resultado['avisos'] = array_merge($resultado['avisos'], $atencion['avisos']);
+
+            // La bitácora no puede tumbar el resultado: a estas alturas los
+            // pacientes ya quedaron guardados, y un fallo aquí haría creer que
+            // no se aplicó nada.
+            try {
+                Actividad::registrar([
+                    'tipo'             => 'importacion',
+                    'accion'           => 'importar',
+                    'descripcion'      => 'Datos complementarios desde Servinte (corte '.$resultado['corte'].'): '
+                        .$resultado['complementados'].' paciente(s) existente(s) completado(s), '
+                        .$resultado['nuevos'].' paciente(s) nuevo(s), '
+                        .$resultado['seguimientos'].' muestra(s) con datos complementarios.',
+                    'referencia_tabla' => 'pacientes',
+                ]);
+                $resultado['bitacora'] = true;
+            } catch (\Throwable $e) {
+                Log::warning('No se pudo registrar en la bitácora los datos complementarios: '.$e->getMessage());
+                $resultado['bitacora'] = false;
+            }
+
+            $mensaje = $falloAtencion === null
+                ? 'Datos complementarios aplicados.'
+                : 'Los pacientes se completaron, pero falló el amarre de muestras a su atención: '
+                  .$falloAtencion;
+
+            return redirect()->route('seguimiento.importar')
+                ->with($falloAtencion === null ? 'success' : 'error', $mensaje)
+                ->with('complementos_aplicados', $resultado);
+        } catch (\Throwable $e) {
+            Log::error('Error aplicando datos complementarios de Servinte: '.$e->getMessage());
+            Log::error($e->getTraceAsString());
+
+            // ComplementosServinte escribe dentro de una transacción: si falla,
+            // no queda nada a medias.
+            return redirect()->route('seguimiento.importar')->with('error',
+                'Error al aplicar los datos complementarios: '.$e->getMessage().' No se cambió nada.');
         }
     }
 

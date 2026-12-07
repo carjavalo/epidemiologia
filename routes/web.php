@@ -150,6 +150,11 @@ Route::middleware('auth')->group(function () {
     // Importación de seguimiento microbiológico: TXT epidemiología + TXT PROA
     Route::get('seguimiento-microbiologico/importar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'formularioImportacion'])->name('seguimiento.importar');
     Route::post('seguimiento-microbiologico/importar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'importar'])->name('seguimiento.importar.procesar');
+
+    // Datos complementarios del paciente desde el extracto de Servinte, en dos
+    // pasos: revisar (simula, no toca pacientes) y aplicar (escribe).
+    Route::post('seguimiento-microbiologico/complementos/revisar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'revisarComplementos'])->name('seguimiento.complementos.revisar');
+    Route::post('seguimiento-microbiologico/complementos/aplicar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'aplicarComplementos'])->name('seguimiento.complementos.aplicar');
 });
 
 require __DIR__.'/auth.php';

@@ -20,6 +20,14 @@
         $resEpi     = session('resultado_epidemiologia');
         $resProa    = session('resultado_proa');
         $hayResumen = $resEpi || $resProa;
+        // Datos complementarios: paso 1 (revisión, nada guardado) y paso 2 (aplicado).
+        $revision   = session('complementos_revision');
+        $aplicados  = session('complementos_aplicados');
+        $n          = fn ($v) => number_format((int) $v, 0, ',', '.');
+        $etiqueta   = fn ($campo) => [
+            'id_historia' => 'historia clínica', 'tipo_identificacion' => 'tipo de documento',
+            'tipo_id' => 'tipo de documento', 'fecha_nacimiento' => 'fecha de nacimiento',
+        ][$campo] ?? str_replace('_', ' ', $campo);
     @endphp
 
     <div class="imp-bento">
@@ -154,6 +162,167 @@
             </div>
         @endif
 
+        {{-- ── Datos complementarios, paso 1: lo que pasaría ─────────────── --}}
+        {{-- Nada de esto está guardado todavía. Se muestra para que la persona
+             vea el efecto en la base antes de confirmar con «Aplicar». --}}
+        @if($revision)
+            <div class="imp-cell imp-cell--full">
+                <div class="imp-card imp-card--comp" id="imp-revision">
+                    <div class="imp-card-head">
+                        <span class="imp-ico imp-ico--comp"><i class="fas fa-id-card"></i></span>
+                        <div>
+                            <h3>
+                                Revisión de datos complementarios
+                                @if(!empty($revision['corte_hasta']))
+                                    <span class="imp-corte">
+                                        extracto del
+                                        {{ \Carbon\Carbon::parse($revision['corte_desde'])->format('d/m/Y') }}
+                                        al {{ \Carbon\Carbon::parse($revision['corte_hasta'])->format('d/m/Y') }}
+                                    </span>
+                                @endif
+                            </h3>
+                            <p class="imp-card-sub">
+                                Archivo <strong>{{ $revision['archivo'] }}</strong>.
+                                <strong>Todavía no se ha guardado nada:</strong> esto es lo que pasaría al aplicar.
+                                Solo se llenan campos vacíos; lo que un paciente o una muestra ya tenga
+                                no se reemplaza.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="imp-stats imp-stats--4">
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($revision['documentos']) }}</span>
+                            <span class="imp-stat-lbl">Pacientes en el extracto</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($revision['complementados']) }}</span>
+                            <span class="imp-stat-lbl">Existentes que se completan</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($revision['nuevos']) }}</span>
+                            <span class="imp-stat-lbl">Pacientes nuevos</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($revision['seguimientos']) }}</span>
+                            <span class="imp-stat-lbl">Muestras que se completan</span>
+                        </div>
+                    </div>
+
+                    <ul class="imp-detalle">
+                        <li>
+                            De los {{ $n($revision['documentos']) }} pacientes del extracto,
+                            {{ $n($revision['existentes']) }} ya están en la base
+                            ({{ $n($revision['complementados']) }} reciben algún dato) y
+                            {{ $n($revision['nuevos']) }} se agregarían.
+                        </li>
+                        @if(!empty($revision['campos_pacientes']))
+                            <li>
+                                Campos que se llenan en pacientes existentes:
+                                @foreach($revision['campos_pacientes'] as $campo => $cuantos)
+                                    {{ $etiqueta($campo) }} ({{ $n($cuantos) }}){{ $loop->last ? '.' : ',' }}
+                                @endforeach
+                            </li>
+                        @endif
+                        @if(!empty($revision['campos_seguimientos']))
+                            <li>
+                                Campos vacíos que se llenan en las muestras:
+                                @foreach($revision['campos_seguimientos'] as $campo => $cuantos)
+                                    {{ $etiqueta($campo) }} ({{ $n($cuantos) }}){{ $loop->last ? '.' : ',' }}
+                                @endforeach
+                            </li>
+                        @endif
+                    </ul>
+
+                    {{-- Pacientes nuevos sin nombre, historias en conflicto,
+                         municipios fuera de DIVIPOLA: los explica ComplementosServinte. --}}
+                    @if(!empty($revision['avisos']))
+                        <div class="imp-avisos mt-3">
+                            @foreach(array_slice($revision['avisos'], 0, 100) as $aviso)
+                                <div class="imp-aviso">{{ $aviso }}</div>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    <form action="{{ route('seguimiento.complementos.aplicar') }}" method="POST" id="imp-form-aplicar">
+                        @csrf
+                        <input type="hidden" name="carga_id" value="{{ $revision['carga_id'] }}">
+                        <div class="imp-actions">
+                            <a href="{{ route('seguimiento.importar') }}" class="btn btn-outline-secondary">
+                                Cancelar
+                            </a>
+                            <button type="submit" class="btn btn-success" id="imp-aplicar">
+                                <i class="fas fa-check mr-1"></i> Aplicar cambios
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
+
+        {{-- ── Datos complementarios, paso 2: lo que se guardó ───────────── --}}
+        @if($aplicados)
+            <div class="imp-cell imp-cell--full">
+                <div class="imp-card imp-card--comp">
+                    <div class="imp-card-head">
+                        <span class="imp-ico imp-ico--comp"><i class="fas fa-id-card"></i></span>
+                        <div>
+                            <h3>
+                                Datos complementarios aplicados
+                                @if(!empty($aplicados['corte']))
+                                    <span class="imp-corte">
+                                        extracto cortado al {{ \Carbon\Carbon::parse($aplicados['corte'])->format('d/m/Y') }}
+                                    </span>
+                                @endif
+                            </h3>
+                            <p class="imp-card-sub">
+                                @if($aplicados['bitacora'] ?? false)
+                                    Quedó registrado en la bitácora de actividad.
+                                @else
+                                    Los datos se guardaron, pero no se pudo anotar en la bitácora
+                                    (detalle en <code>storage/logs/laravel.log</code>).
+                                @endif
+                            </p>
+                        </div>
+                    </div>
+                    <div class="imp-stats imp-stats--4">
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($aplicados['complementados']) }}</span>
+                            <span class="imp-stat-lbl">Pacientes completados</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($aplicados['nuevos']) }}</span>
+                            <span class="imp-stat-lbl">Pacientes nuevos</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($aplicados['historias']) }}</span>
+                            <span class="imp-stat-lbl">Historias recuperadas</span>
+                        </div>
+                        <div class="imp-stat">
+                            <span class="imp-stat-num">{{ $n($aplicados['seguimientos']) }}</span>
+                            <span class="imp-stat-lbl">Muestras completadas</span>
+                        </div>
+                    </div>
+                    <p class="imp-card-sub mt-3 mb-0">
+                        @if(($aplicados['atenciones'] ?? 0) > 0)
+                            {{ $n($aplicados['atenciones']) }} muestra(s) quedaron amarradas a una atención y
+                            recibieron servicio, fecha de ingreso y diagnóstico de ingreso.
+                        @else
+                            Ninguna muestra cae dentro de las fechas de este extracto, así que el servicio y
+                            la fecha de ingreso de las muestras quedaron como estaban.
+                        @endif
+                    </p>
+                    @if(!empty($aplicados['avisos']))
+                        <div class="imp-avisos mt-3">
+                            @foreach(array_slice($aplicados['avisos'], 0, 100) as $aviso)
+                                <div class="imp-aviso">{{ $aviso }}</div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </div>
+        @endif
+
         {{-- ── Detalle de filas con problemas ───────────────────────────── --}}
         @if(!empty($avisos))
             <div class="imp-cell imp-cell--full">
@@ -269,6 +438,50 @@
             </div>
         </div>
 
+        {{-- ── Datos complementarios desde Servinte ─────────────────────── --}}
+        {{-- Carga aparte del extracto, solo para la identidad del paciente.
+             Lee Grupo1, Grupo2 y CIe10 y se salta las órdenes de medicamento,
+             así que es mucho más rápida que el campo «PROA / Servinte». Va en
+             dos pasos: este botón solo revisa; escribir es otro clic. --}}
+        <div class="imp-cell imp-cell--full">
+            <div class="imp-card">
+                <div class="imp-card-head">
+                    <span class="imp-ico imp-ico--comp"><i class="fas fa-id-card"></i></span>
+                    <div>
+                        <h3>Datos complementarios desde Servinte</h3>
+                        <p class="imp-card-sub">
+                            Completa a los pacientes con la historia clínica, el tipo de documento, el sexo,
+                            la fecha de nacimiento, el asegurador y la procedencia del extracto de Servinte,
+                            y agrega los pacientes que no estaban. Primero se muestra lo que cambiaría;
+                            nada se guarda hasta que confirmes con «Aplicar cambios».
+                        </p>
+                    </div>
+                </div>
+
+                <form action="{{ route('seguimiento.complementos.revisar') }}" method="POST"
+                      enctype="multipart/form-data" id="imp-form-complementos">
+                    @csrf
+                    <div class="imp-fields">
+                        <div class="imp-field">
+                            <label for="archivo_complementos">Extracto de Servinte</label>
+                            <input type="file" id="archivo_complementos" name="archivo_complementos"
+                                   class="form-control" accept=".xlsx,.ods" required>
+                            <small>
+                                El mismo libro de Excel de Servinte (hojas Grupo1, Grupo2 y CIe10).
+                                No carga los antimicrobianos: para PROA usa el campo «PROA / Servinte».
+                            </small>
+                        </div>
+                    </div>
+
+                    <div class="imp-actions">
+                        <button type="submit" class="btn btn-primary" id="imp-revisar">
+                            <i class="fas fa-search mr-1"></i> Revisar archivo
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
     </div>
 @stop
 
@@ -310,6 +523,19 @@
     .imp-card--epi  { border-top: 3px solid #2a377e; }
     .imp-card--proa { border-top: 3px solid #2e7d5b; }
     .imp-card--warn { border-top: 3px solid #c2872a; }
+    .imp-card--comp { border-top: 3px solid #1f7a8c; }
+    .imp-ico--comp  { background: #e6f3f5; color: #1f7a8c; }
+
+    /* Revisión de datos complementarios: cuatro cifras en una fila. */
+    .imp-stats--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 991.98px) {
+        .imp-stats--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .imp-detalle {
+        margin: 16px 0 0; padding-left: 18px;
+        font-size: .86rem; color: #454b56; line-height: 1.55;
+    }
+    .imp-detalle li + li { margin-top: 4px; }
     /* Periodo del extracto, al lado del título de la tarjeta PROA. */
     .imp-corte {
         display: inline-block; margin-left: 8px;
@@ -453,7 +679,7 @@
     .imp-actions {
         margin-top: 20px; padding-top: 18px;
         border-top: 1px solid #eef0f5;
-        display: flex; justify-content: flex-end;
+        display: flex; justify-content: flex-end; gap: 10px;
     }
 
     /* ── Flashes ────────────────────────────────────────────────── */
@@ -496,6 +722,23 @@ $(function () {
             $nota.show();
         }
     });
+
+    // Datos complementarios: revisar y aplicar también tardan (miles de
+    // pacientes). Bloquear el botón evita un segundo envío por impaciencia.
+    $.each([['#imp-revisar', 'Revisando el extracto...'],
+            ['#imp-aplicar', 'Aplicando, no cierres la página...']], function (_, par) {
+        var $b = $(par[0]);
+        $b.closest('form').on('submit', function () {
+            $b.prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> ' + par[1]);
+        });
+    });
+
+    // Tras revisar, la página vuelve arriba: se baja a la revisión para que
+    // quede a la vista el botón de aplicar.
+    var revision = document.getElementById('imp-revision');
+    if (revision) {
+        revision.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 });
 </script>
 @stop

@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use App\Support\ComplementosServinte;
 use App\Support\Divipola;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -45,6 +47,11 @@ class ComplementosServinteTest extends TestCase
                 $t->string('asegurador', 255)->nullable();
                 $t->string('departamento', 150)->nullable();
                 $t->string('municipio', 150)->nullable();
+                // Los lee ProyeccionServinte::proyectarEpidemiologia() al aplicar desde la pagina.
+                $t->dateTime('fecha_toma_muestra')->nullable();
+                $t->string('ubicacion', 150)->nullable();
+                $t->date('fecha_ingreso_hosp')->nullable();
+                $t->string('diagnostico_ingreso', 255)->nullable();
                 $t->timestamps();
             });
 
@@ -348,5 +355,74 @@ class ComplementosServinteTest extends TestCase
         // Lo que trae la fila de Epicenter manda.
         $this->assertSame('M', $payload['sexo']);
         $this->assertSame('SANITAS', $payload['asegurador']);
+    }
+
+    // ── pagina: revisar y aplicar ───────────────────────────────────────
+
+    /** Lo que necesita la pagina ademas de lo de setUp: bitacora y episodios. */
+    private function prepararPagina(): void
+    {
+        $this->artisan('migrate', [
+            '--path' => [
+                'database/migrations/0001_01_01_000000_create_users_table.php',
+                'database/migrations/2026_06_30_000001_create_actividades_table.php',
+                'database/migrations/2026_10_22_000002_create_servintec_episodios_table.php',
+                'database/migrations/2026_10_22_000003_create_servintec_resoluciones_table.php',
+            ],
+        ])->assertSuccessful();
+
+        // La bitacora guarda el id del usuario con llave foranea.
+        $id = DB::table('users')->insertGetId([
+            'name' => 'Prueba', 'email' => 'prueba@example.test', 'password' => 'x',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->actingAs(User::find($id));
+    }
+
+    public function test_la_pagina_aplica_lo_revisado(): void
+    {
+        $this->prepararPagina();
+        $this->atencion('5000001', '1130625874');
+        $id = $this->paciente('1130625874');
+
+        $this->post(route('seguimiento.complementos.aplicar'), ['carga_id' => 1])
+            ->assertRedirect(route('seguimiento.importar'))
+            ->assertSessionHas('success');
+
+        $this->assertSame('2883824', DB::table('pacientes')->find($id)->id_historia);
+        $this->assertSame(1, session('complementos_aplicados')['complementados']);
+        $this->assertTrue(session('complementos_aplicados')['bitacora']);
+        $this->assertSame(1, DB::table('actividades')->where('referencia_tabla', 'pacientes')->count());
+    }
+
+    public function test_la_pagina_no_aplica_si_despues_se_cargo_otro_extracto(): void
+    {
+        $this->prepararPagina();
+        $this->atencion('5000001', '1130625874');
+        $id = $this->paciente('1130625874');
+
+        // Lo revisado fue la carga 1, pero entre tanto alguien subio la 2.
+        DB::table('servintec_cargas')->insert([
+            'id' => 2, 'archivo' => 'otro.xlsx', 'estado' => 'completada',
+            'corte_desde' => '2026-10-01', 'corte_hasta' => self::CORTE,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->post(route('seguimiento.complementos.aplicar'), ['carga_id' => 1])
+            ->assertRedirect(route('seguimiento.importar'))
+            ->assertSessionHas('error');
+
+        $this->assertNull(DB::table('pacientes')->find($id)->id_historia);
+    }
+
+    public function test_la_revision_solo_acepta_el_libro_de_excel(): void
+    {
+        $this->prepararPagina();
+
+        $this->post(route('seguimiento.complementos.revisar'), [
+            'archivo_complementos' => UploadedFile::fake()->createWithContent('extracto.csv', "a,b\n1,2\n"),
+        ])->assertSessionHasErrors('archivo_complementos');
+
+        $this->assertSame(1, DB::table('servintec_cargas')->count(), 'no debio cargar nada');
     }
 }
