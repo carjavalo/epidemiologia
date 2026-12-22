@@ -48,6 +48,8 @@
                             @enderror
                         </div>
 
+                        @include('microorganismo.partials.toxico', ['microorganismo' => $microorganismo ?? null])
+
                         <div class="alert alert-info">
                             <i class="fas fa-info-circle"></i>
                             <strong>Información:</strong> La descripción debe ser única y no puede exceder los 150 caracteres.

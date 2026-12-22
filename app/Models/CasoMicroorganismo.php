@@ -41,6 +41,37 @@ class CasoMicroorganismo extends Model
         'fecha_insercion', 'fecha_retiro', 'comentarios',
     ];
 
+    /**
+     * Campos que solo tienen sentido juntos: no se arma uno con partes de
+     * muestras que se contradicen.
+     */
+    private const CAMPOS_CONJUNTOS = [
+        ['tipo', 'clasificacion', 'clasificacion_texto'],
+        ['egreso', 'egreso_fuente'],
+        ['pais_origen', 'departamento', 'municipio'],
+    ];
+
+    /** Los llena el sistema al guardar; no se avisa si difieren. */
+    private const CAMPOS_CALCULADOS = ['clasificacion_texto', 'egreso_fuente', 'dias_estancia_previos_infeccion'];
+
+    /** Nombres en pantalla de los campos cuyo nombre no se entiende solo. */
+    private const ETIQUETAS = [
+        'tipo_id' => 'Tipo de documento', 'pais_origen' => 'País de origen',
+        'diagnostico_ingreso' => 'Diagnóstico de ingreso', 'fecha_ingreso_hosp' => 'Fecha de ingreso',
+        'fecha_quirurgica_previa' => 'Fecha quirúrgica previa', 'categoria_quirurgica' => 'Categoría quirúrgica',
+        'clasificacion' => 'Clasificación', 'especialidad_cirugia' => 'Especialidad de la cirugía',
+        'procedimiento_quirurgico' => 'Procedimiento quirúrgico', 'tiempo_quirurgico' => 'Tiempo quirúrgico',
+        'bano_quirurgico' => 'Baño quirúrgico', 'asepsia_quirurgica' => 'Asepsia quirúrgica',
+        'antibioticos_usados' => 'Antibióticos usados', 'asa_preoperatoria' => 'ASA preoperatoria',
+        'tipo_cirugia' => 'Tipo de cirugía', 'clasificacion_cirugia' => 'Clasificación de la cirugía',
+        'puntaje_nnis' => 'Puntaje NNIS', 'revision_equipo' => 'Revisión del equipo',
+        'interconsulta_infectologia' => 'Interconsulta a infectología',
+        'fecha_dx_infeccion' => 'Fecha de diagnóstico de la infección',
+        'dispositivo_notificacion' => 'Dispositivo de notificación', 'es_iso' => 'ISO',
+        'fecha_reporte_hospital_seguro' => 'Fecha de reporte a Hospital Seguro',
+        'fecha_insercion' => 'Fecha de inserción', 'fecha_retiro' => 'Fecha de retiro',
+    ];
+
     protected $fillable = [
         'paciente_id', 'microorganismo', 'microorganismo_norm', 'origen',
         'tipo_id',
@@ -94,6 +125,78 @@ class CasoMicroorganismo extends Model
     public function creador()
     {
         return $this->belongsTo(User::class, 'creado_por');
+    }
+
+    /**
+     * Datos complementarios del caso a partir de sus muestras: lo que muestra el
+     * formulario y lo que hereda el caso al agrupar.
+     *
+     * Manda lo ya diligenciado (`registrado`) y, dentro de eso, el orden en que
+     * llegan las muestras. Los huecos se completan con las demás; así una muestra
+     * nueva y vacía no deja en blanco lo que ya se había registrado en otra.
+     *
+     * @param  iterable<EpidemiologiaRegistro>  $muestras
+     * @return array<string, mixed> campo => valor tal como está en la base
+     */
+    public static function consolidar(iterable $muestras): array
+    {
+        [$registradas, $pendientes] = collect($muestras)->partition(fn ($m) => (bool) $m->registrado);
+        $orden = $registradas->concat($pendientes);
+
+        $datos = array_fill_keys(self::CAMPOS_COMPLEMENTARIOS, null);
+
+        $sueltos = array_diff(self::CAMPOS_COMPLEMENTARIOS, array_merge(...self::CAMPOS_CONJUNTOS));
+        foreach (array_merge(self::CAMPOS_CONJUNTOS, array_map(fn ($c) => [$c], $sueltos)) as $campos) {
+            $elegidos = [];
+            foreach ($orden as $muestra) {
+                $valores = array_filter(
+                    array_intersect_key($muestra->getAttributes(), array_flip($campos)),
+                    fn ($v) => trim((string) $v) !== ''
+                );
+                // Solo completa si no contradice lo que ya se tomó.
+                if (array_intersect_key($valores, $elegidos) == array_intersect_key($elegidos, $valores)) {
+                    $elegidos += $valores;
+                }
+            }
+            $datos = array_merge($datos, $elegidos);
+        }
+
+        return $datos;
+    }
+
+    /**
+     * Datos en los que las muestras ya diligenciadas no coinciden. Al guardar el
+     * caso queda un solo valor para todas, así que se avisa antes.
+     *
+     * @param  iterable<EpidemiologiaRegistro>  $muestras
+     * @return array<string, string[]> etiqueta => valores, primero el que se muestra
+     */
+    public static function diferencias(iterable $muestras): array
+    {
+        $registradas = collect($muestras)->filter(fn ($m) => (bool) $m->registrado);
+        $diferencias = [];
+
+        foreach (self::CAMPOS_COMPLEMENTARIOS as $campo) {
+            if (in_array($campo, self::CAMPOS_CALCULADOS, true)) {
+                continue;
+            }
+            $valores = $registradas
+                ->map(function ($m) use ($campo) {
+                    $valor = $m->{$campo};
+
+                    return $valor instanceof \DateTimeInterface ? $valor->format('d/m/Y') : trim((string) $valor);
+                })
+                ->filter(fn ($v) => $v !== '')
+                ->unique()
+                ->values();
+
+            if ($valores->count() > 1) {
+                $etiqueta = self::ETIQUETAS[$campo] ?? ucfirst(str_replace('_', ' ', $campo));
+                $diferencias[$etiqueta] = $valores->all();
+            }
+        }
+
+        return $diferencias;
     }
 
     /**

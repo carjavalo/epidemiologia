@@ -1,4 +1,4 @@
-@php $actual = old('catalogo', $equivalencia->catalogo ?? 'servicio'); @endphp
+@php $actual = old('catalogo', $equivalencia->catalogo ?? 'muestra'); @endphp
 
 <div class="form-group">
     <label class="proa-label">Catálogo <span class="r-req">*</span></label>

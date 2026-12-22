@@ -332,6 +332,12 @@ return [
             'active' => ['iaas/conteo*'],
         ],
         [
+            'text' => 'Indicadores',
+            'url' => 'indicadores',
+            'icon' => 'fas fa-fw fa-chart-line',
+            'active' => ['indicadores*'],
+        ],
+        [
             'text' => 'Base de datos',
             'url' => 'base-datos',
             'icon' => 'fas fa-fw fa-database',
@@ -410,7 +416,7 @@ return [
                     'active' => ['sitios*'],
                 ],
                 [
-                    'text' => 'Equivalencias',
+                    'text' => 'Equivalencias muestra/sitio',
                     'url' => 'equivalencias',
                     'icon' => 'fas fa-fw fa-exchange-alt',
                     'active' => ['equivalencias*'],

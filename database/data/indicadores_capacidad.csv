@@ -1,0 +1,105 @@
+sala,vigente_desde,camas
+UCI 2,2025-11-01,10
+UCI 2,2026-05-01,8
+UCI 2,2026-08-01,10
+UCI 3,2025-11-01,10
+UCI 3,2026-05-01,0
+UCI 4,2025-11-01,7
+UCI 4,2026-05-01,8
+UCI 4,2026-08-01,10
+UCI 5,2025-11-01,11
+UCI 5,2026-09-01,0
+UCI Neurocirugía,2025-11-01,8
+UCI Neurocirugía,2026-08-01,0
+UCI Coronario / UCI Cardio,2025-11-01,12
+UCI Trasplantes,2025-11-01,6
+UCI Critico QX,2025-11-01,10
+UCI Critico QX,2026-05-01,8
+UCI Critico QX,2026-08-01,10
+Unidad de Quemados (UCI),2025-11-01,0
+Recien Nacido / Cirena,2025-11-01,19
+CIPAF,2025-11-01,13
+Sala de Recién Nacidos UCIM,2025-11-01,25
+CIPAF UCIM,2025-11-01,9
+Pediatría Urgencias,2025-11-01,19
+Pediatría Urgencias,2026-03-01,20
+Pediatría Urgencias,2026-05-01,23
+Pediatría General,2025-11-01,20
+Anhelo de Vida,2025-11-01,17
+Ana Frank,2025-11-01,17
+UCEP,2025-11-01,0
+Hematoncologia Pediatrico,2025-11-01,16
+UCIM ADULTO,2025-11-01,1
+UCIM ADULTO,2026-05-01,8
+UCIM ADULTO,2026-09-01,0
+Médica Hombres,2025-11-01,30
+Médica Mujeres,2025-11-01,30
+Cirugía Hombres,2025-11-01,25
+Cirugía Mujeres,2025-11-01,21
+Sala de Neurocirugía,2025-11-01,22
+Sala de Ortopedia,2025-11-01,28
+Sala de Ortopedia,2026-07-06,19
+Unidad de Salud Mental,2025-11-01,22
+UCE,2025-11-01,9
+UCE,2026-09-01,0
+Unidad de Quemados,2025-11-01,15
+Trasplantes hospitalizacion,2025-11-01,10
+Puerperio,2025-11-01,22
+Puerperio,2026-05-01,25
+Puerperio,2026-07-06,22
+Puerperio,2026-07-16,25
+ARO (Alto Riesgo Obstétrico),2025-11-01,24
+ARO (Alto Riesgo Obstétrico),2026-07-16,18
+Hematoncologia Adulto,2025-11-01,21
+Admision y Sala de Partos,2025-11-01,8
+Admision y Sala de Partos,2026-05-01,17
+Admision y Sala de Partos,2026-07-16,15
+Admision y Sala de Partos,2026-09-01,17
+Medicina Interna Urgencias,2025-11-01,15
+Unidad de Trauma / Reanimación,2025-11-01,45
+Unidad de Trauma / Reanimación,2026-05-01,24
+Sala de Filtro / consultorios,2025-11-01,43
+Sala de Filtro / consultorios,2026-05-01,30
+SOAT,2025-11-01,10
+Cirugía Observación - Sala Humana,2025-11-01,11
+Sala de operaciones,2025-11-01,18
+UCI CARTAGO,2025-05-01,9
+Hospitalizacion pediatrica CARTAGO,2025-05-01,4
+Hospitalizacion pediatrica CARTAGO,2026-04-01,9
+Hospitalizacion pediatrica CARTAGO,2026-09-01,6
+Hospitalizacion 1 CARTAGO,2025-05-01,34
+Hospitalizacion 1 CARTAGO,2026-03-01,39
+Hospitalizacion 1 CARTAGO,2026-09-01,37
+Hospitalizacion 2 CARTAGO,2025-05-01,14
+Hospitalizacion 2 CARTAGO,2026-03-01,31
+Hospitalizacion 2 CARTAGO,2026-04-01,26
+Hospitalizacion 2 CARTAGO,2026-09-01,31
+Hospitalizacion 3 CARTAGO,2025-05-01,17
+Hospitalizacion GO CARTAGO,2025-05-01,12
+UCIN CARTAGO,2025-05-01,2
+Consultorios Urgencias CARTAGO,2025-05-01,3
+Consultorios Urgencias CARTAGO,2026-03-01,90
+Consultorios Urgencias CARTAGO,2026-04-01,3
+Consultorios Urgencias CARTAGO,2026-09-01,0
+Consultorios Urgencias CARTAGO,2026-11-01,3
+Criticos Urgencias CARTAGO,2025-05-01,0
+Criticos Urgencias CARTAGO,2026-09-01,4
+Observacion Hombres CARTAGO,2025-05-01,14
+Observacion Hombres CARTAGO,2026-09-01,12
+Observacion Mujeres CARTAGO,2025-05-01,13
+Observacion Mujeres CARTAGO,2026-03-01,19
+Observacion Mujeres CARTAGO,2026-09-01,11
+Observacion Mujeres CARTAGO,2026-11-01,15
+Observacion pediatria CARTAGO,2025-05-01,5
+Observacion pediatria CARTAGO,2026-03-01,3
+Observacion pediatria CARTAGO,2026-09-01,5
+Observacion pediatria CARTAGO,2026-11-01,9
+Sala de Partos CARTAGO,2026-04-01,0
+Sala de Partos CARTAGO,2026-09-01,1
+Sala de Partos CARTAGO,2026-11-01,5
+Sala de operaciones CARTAGO,2025-05-01,3
+Sala de operaciones CARTAGO,2026-03-01,2
+Sala de operaciones CARTAGO,2026-04-01,3
+Admisión Partos,2026-04-01,5
+Admisión Partos,2026-09-01,6
+Admisión Partos,2026-11-01,9

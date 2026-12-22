@@ -26,6 +26,12 @@
         </div>
     </div>
 
+    <div class="r-aviso r-aviso--info" style="align-items:center;">
+        <i class="fas fa-hospital-alt"></i>
+        <span>Aquí están las de tipo de muestra y sitio. Las de los servicios se vinculan directamente en
+            <a href="{{ route('servicios.index', ['vista' => 'textos']) }}" style="color:inherit;text-decoration:underline;">Servicios › Textos que llegan</a>.</span>
+    </div>
+
     <form method="GET" class="r-buscar">
         <label class="r-buscar-caja">
             <i class="fas fa-search"></i>
@@ -58,7 +64,7 @@
                     @forelse($equivalencias as $eq)
                         <tr>
                             <td>
-                                <span class="r-chip {{ $eq->catalogo === 'servicio' ? 'r-chip--info' : 'r-chip--neut' }}">
+                                <span class="r-chip {{ $eq->catalogo === 'sitio' ? 'r-chip--info' : 'r-chip--neut' }}">
                                     {{ $eq->catalogo_nombre }}
                                 </span>
                             </td>

@@ -46,7 +46,7 @@ class UserController extends Controller
             'perfil' => ['nullable', Rule::in(array_keys(User::PERFILES))],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'foto' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif', 'max:2048'],
-        ]);
+        ], User::MENSAJES);
 
         $data = [
             'usuario' => $request->usuario,
@@ -99,7 +99,7 @@ class UserController extends Controller
             'rol' => ['required', 'in:basico,administrador'],
             'perfil' => ['nullable', Rule::in(array_keys(User::PERFILES))],
             'foto' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif', 'max:2048'],
-        ]);
+        ], User::MENSAJES);
 
         $data = [
             'usuario' => $request->usuario,
@@ -115,7 +115,7 @@ class UserController extends Controller
         if ($request->filled('password')) {
             $request->validate([
                 'password' => ['string', 'min:8', 'confirmed'],
-            ]);
+            ], User::MENSAJES);
             $data['password'] = Hash::make($request->password);
         }
 

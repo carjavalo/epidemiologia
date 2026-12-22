@@ -144,7 +144,11 @@
                     Registros por servicio
                 @endif
             </span>
-            <h3>{{ $ctxServicio ?? 'Servicios' }}</h3>
+            <h3>{{ $ctxServicio ?? 'Servicios' }}
+                @if($ctxServicio && ($gCtx = ($gruposServicio[$ctxServicio] ?? null))?->nombre)
+                    <span class="r-grupo-chip" style="{{ $gCtx->estiloBloque() }}vertical-align:middle;">{{ $gCtx->nombre }}</span>
+                @endif
+            </h3>
         </div>
 
         {{-- Paciente abierto. Lo rellena el JS al desplegar su tarjeta, para no
@@ -216,6 +220,17 @@
         </div>
     @endif
 
+    {{-- Leyenda de grupos: el color de cada tarjeta dice a qué grupo pertenece.
+         Un grupo sin nombre (servicios que solo comparten color) muestra sus servicios. --}}
+    @if(!$servicioSeleccionado && ($gruposLeyenda ?? collect())->isNotEmpty() && count($serviciosPaginados))
+        <div class="r-grupos-leyenda" aria-label="Grupos de servicios">
+            @foreach($gruposLeyenda as $g)
+                <span class="r-grupo-chip" style="{{ $g->estiloBloque() }}" title="{{ $g->etiqueta(null) }}">{{ $g->etiqueta() }}</span>
+            @endforeach
+            <span class="r-grupo-chip">Sin grupo</span>
+        </div>
+    @endif
+
     {{-- GRID PRINCIPAL --}}
     <div class="row {{ $servicioSeleccionado ? 'justify-content-center' : '' }}">
         @if(!$servicioSeleccionado)
@@ -228,16 +243,24 @@
                     // Conteo directo de pacientes por servicio (correcto y eficiente).
                     $totalPacientes = $pacientesCountPorServicio[$servicioNombre] ?? 0;
                     $totalProaServicio = $proaCountPorServicio[$servicioNombre] ?? 0;
+                    $grupoTile = $gruposServicio[$servicioNombre] ?? null;
                 @endphp
 
                 <div class="col-servicio mb-3">
                     <a href="{{ route('registros.index', ['servicio' => $servicioNombre]) }}"
-                       class="service-tile" title="{{ $servicioNombre }}">
-                        <div class="service-tile-top">
-                            <span class="service-tile-ico"><i class="fas fa-hospital-alt"></i></span>
-                            <i class="fas fa-chevron-right service-tile-arrow"></i>
+                       class="service-tile"
+                       @if($grupoTile) style="{{ $grupoTile->estiloBloque() }}" @endif
+                       title="{{ $servicioNombre }}{{ $grupoTile?->nombre ? ' · ' . $grupoTile->nombre : '' }}">
+                        <div class="service-tile-cab">
+                            <div class="service-tile-top">
+                                <span class="service-tile-ico"><i class="fas fa-hospital-alt"></i></span>
+                                <i class="fas fa-chevron-right service-tile-arrow"></i>
+                            </div>
+                            @if($grupoTile?->nombre)
+                                <span class="service-tile-grupo">{{ $grupoTile->nombre }}</span>
+                            @endif
+                            <h6 class="service-tile-name">{{ Str::limit($servicioNombre, 42) }}</h6>
                         </div>
-                        <h6 class="service-tile-name">{{ Str::limit($servicioNombre, 42) }}</h6>
                         <div class="service-tile-stats">
                             <span class="service-tile-pac">
                                 <i class="fas fa-users mr-1"></i>{{ $totalPacientes }} paciente(s)
@@ -532,7 +555,15 @@
                                                         $microKey = $epiKey . '-m' . md5($microNombre);
                                                         // Registro representativo del grupo: sobre él se guardan los
                                                         // datos complementarios (que son iguales para todo el grupo).
-                                                        $reg = $grupoMicro->first();
+                                                        // Se muestra lo diligenciado en cualquiera de sus muestras, no
+                                                        // solo lo de la primera: si esta llegó vacía, al guardar se
+                                                        // borraría lo de las demás. Es una copia; aquí no se guarda nada.
+                                                        $reg = (clone $grupoMicro->first())->forceFill(
+                                                            \App\Models\CasoMicroorganismo::consolidar($grupoMicro)
+                                                        );
+                                                        $diferenciasCaso = \App\Models\CasoMicroorganismo::diferencias($grupoMicro);
+                                                        // Aviso informativo si el microorganismo está marcado como tóxico.
+                                                        $toxico = $grupoMicro->map(fn ($r) => \App\Models\Microorganismo::avisoToxico($r->microorganismo))->filter()->first();
                                                     @endphp
                                                     <div class="card mb-2 border-secondary micro-card">
                                                         <div class="card-header bg-secondary text-white"
@@ -545,6 +576,11 @@
                                                                 <div class="d-flex align-items-center flex-wrap">
                                                                     <i class="fas fa-vial mr-2"></i>
                                                                     <strong>{{ $reg->microorganismo ?: 'Sin microorganismo' }}</strong>
+                                                                    @if($toxico)
+                                                                        <span class="r-chip r-chip--toxico ml-2" title="{{ $toxico['aviso'] }}">
+                                                                            <i class="fas fa-biohazard mr-1"></i>Tóxico
+                                                                        </span>
+                                                                    @endif
                                                                     <span class="r-chip r-chip--blanco ml-2" title="Registros de este microorganismo">
                                                                         <b>{{ $grupoMicro->count() }}</b>&nbsp;{{ $grupoMicro->count() == 1 ? 'registro' : 'registros' }}
                                                                     </span>
@@ -558,6 +594,25 @@
                                                         </div>
                                                         <div id="{{ $microKey }}" class="collapse {{ $loop->first ? 'show' : '' }}">
                                                             <div class="card-body bg-white p-3">
+                                                                <div class="r-aviso r-aviso--adv js-aviso-toxico" role="status" @if(! $toxico) style="display:none;" @endif>
+                                                                    <i class="fas fa-biohazard"></i>
+                                                                    <span>
+                                                                        <b>Microorganismo tóxico: <span class="js-toxico-nombre">{{ $toxico['nombre'] ?? '' }}</span></b>
+                                                                        <span class="js-toxico-texto">{{ $toxico['aviso'] ?? '' }}</span>
+                                                                    </span>
+                                                                </div>
+                                                                @if($diferenciasCaso)
+                                                                    <div class="r-aviso r-aviso--adv js-aviso-diferencias" role="status">
+                                                                        <i class="fas fa-not-equal"></i>
+                                                                        <span>
+                                                                            <b>Las muestras de este caso tienen datos distintos</b>
+                                                                            Al guardar, todas quedan con lo que diga el formulario. Revisa antes:
+                                                                            @foreach($diferenciasCaso as $campoDif => $valoresDif)
+                                                                                <br>{{ $campoDif }}: {{ implode(' / ', array_map(fn ($v) => \Illuminate\Support\Str::limit($v, 60), $valoresDif)) }}
+                                                                            @endforeach
+                                                                        </span>
+                                                                    </div>
+                                                                @endif
                                                                 <form class="microorganismo-info-form" data-paciente="{{ $paciente?->identificador_unico }}">
                                                                     @csrf
                                                                     <input type="hidden" name="id" value="{{ $reg->id }}">
@@ -1028,7 +1083,24 @@
                                                         <div class="row mb-3">
                                                             <div class="col-md-12">
                                                                 <label class="proa-label">Comentarios</label>
-                                                                <textarea name="comentarios" class="form-control form-control-sm" rows="2" placeholder="Comentarios adicionales...">{{ $reg->comentarios ?? '' }}</textarea>
+                                                                {{-- Campo cerrado: se elige una plantilla del catálogo
+                                                                     (Plantillas de observaciones). Mientras el catálogo
+                                                                     esté vacío sigue siendo texto libre. Un comentario
+                                                                     anterior que no sea plantilla se conserva como opción. --}}
+                                                                @php $comentarioActual = trim((string) ($reg->comentarios ?? '')); @endphp
+                                                                @if($catalogos['plantillasObservaciones']->isEmpty())
+                                                                    <textarea name="comentarios" class="form-control form-control-sm" rows="2" placeholder="Comentarios adicionales...">{{ $reg->comentarios ?? '' }}</textarea>
+                                                                @else
+                                                                    <select name="comentarios" class="form-control form-control-sm">
+                                                                        <option value="">— Seleccionar plantilla —</option>
+                                                                        @if($comentarioActual !== '' && ! $catalogos['plantillasObservaciones']->contains($comentarioActual))
+                                                                            <option value="{{ $comentarioActual }}" selected>Comentario anterior: {{ \Illuminate\Support\Str::limit($comentarioActual, 90) }}</option>
+                                                                        @endif
+                                                                        @foreach($catalogos['plantillasObservaciones'] as $plantilla)
+                                                                            <option value="{{ $plantilla }}" @selected($plantilla === $comentarioActual)>{{ \Illuminate\Support\Str::limit($plantilla, 140) }}</option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                @endif
                                                             </div>
                                                         </div>
                                                         </div>
@@ -1608,7 +1680,7 @@
                                                                     </div>
                                                                     <div class="col-md-2">
                                                                         <label class="proa-label">MICROORGANISMO</label>
-                                                                        <select class="form-control form-control-sm" name="id_microorganismo">
+                                                                        <select class="form-control form-control-sm js-micro-select" name="id_microorganismo">
                                                                             <option value="">— Seleccionar —</option>
                                                                             @foreach($catalogos['microorganismos'] as $item)
                                                                                 <option value="{{ $item->id }}" {{ ($interv?->id_microorganismo ?? '') == $item->id ? 'selected' : '' }}>
@@ -1616,6 +1688,10 @@
                                                                                 </option>
                                                                             @endforeach
                                                                         </select>
+                                                                        <div class="r-aviso-mini js-aviso-toxico" role="status" style="display:none;">
+                                                                            <i class="fas fa-biohazard"></i>
+                                                                            <span><b class="js-toxico-nombre"></b>: <span class="js-toxico-texto"></span></span>
+                                                                        </div>
                                                                     </div>
                                                                     <div class="col-md-2">
                                                                         <label class="proa-label">PERFIL</label>
@@ -2058,23 +2134,52 @@
         @media (min-width: 768px)  { .col-servicio { flex: 0 0 33.3333%; max-width: 33.3333%; } }  /* md: 3 */
         @media (min-width: 1200px) { .col-servicio { flex: 0 0 25%;      max-width: 25%; } }        /* ancho: 4 */
 
-        /* ── Tiles de servicio: cards cuadradas, grid limpio y moderno ── */
+        /* ── Tiles de servicio: el mismo marco de las tarjetas de paciente (borde
+              fino gris, franja de color a la izquierda de la cabecera y pie
+              separado por una línea punteada), con el color de su grupo. Los
+              valores vienen de ServicioGrupo::estiloBloque(); estos son los del
+              servicio sin grupo (azul institucional, fondo al 7 %). ── */
+        .service-tile, .r-grupo-chip {
+            --tile-bg: #2a377e;
+            --tile-borde: #2a377e;
+            --tile-suave: #2a377e13;
+            --tile-fg: #ffffff;
+        }
         .service-tile {
             display: flex;
             flex-direction: column;
             height: 100%;
             min-height: 162px;
-            background: #2a377e;              /* azul institucional plano */
-            color: #ffffff;
+            background: #ffffff;
+            color: #262b34;
+            border: 1px solid #e7e9f2;
             border-radius: 16px;
-            padding: 16px 16px 14px;
-            transition: transform 0.16s ease, background-color 0.16s ease;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
         }
-        .service-tile:hover {
-            background: #212a63;
-            color: #ffffff;
-            transform: translateY(-3px);
+        .service-tile-cab {
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            padding: 14px 15px 12px 12px;
+            border-left: 4px solid var(--tile-borde);
+            border-radius: 15px 15px 0 0;
+            background: linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
+        }
+        /* Al pasar o enfocar se marca plano, sin sombra ni movimiento: contorno de
+           2px del color del grupo (borde + anillo sin difuminar, no mueve nada) y
+           el fondo un poco más intenso. */
+        .service-tile:hover,
+        .service-tile:focus-visible {
+            color: #262b34;
+            border-color: var(--tile-borde);
+            box-shadow: 0 0 0 1px var(--tile-borde);
             text-decoration: none;
+            outline: 0;
+        }
+        .service-tile:hover .service-tile-cab,
+        .service-tile:focus-visible .service-tile-cab {
+            background: linear-gradient(var(--tile-suave), var(--tile-suave)),
+                        linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
         }
         .service-tile-top {
             display: flex;
@@ -2085,22 +2190,22 @@
         .service-tile-ico {
             width: 40px; height: 40px;
             border-radius: 11px;
-            background: rgba(255, 255, 255, 0.14);
+            background: var(--tile-bg);
             display: inline-flex;
             align-items: center;
             justify-content: center;
             font-size: 1.05rem;
-            color: #ffffff;
+            color: var(--tile-fg);
         }
         .service-tile-arrow {
-            color: rgba(255, 255, 255, 0.55);
+            color: #6b7280;
             font-size: 0.85rem;
         }
         .service-tile-name {
             font-size: 0.92rem;
             font-weight: 700;
             line-height: 1.3;
-            color: #ffffff;
+            color: #262b34;
             margin: 0 0 auto;                /* empuja las stats al fondo */
             display: -webkit-box;
             -webkit-line-clamp: 2;           /* máx. 2 líneas */
@@ -2112,12 +2217,48 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 6px;
-            margin-top: 12px;
+            padding: 8px 15px 10px 16px;
+            border-top: 1px dashed var(--r-borde);
+            border-radius: 0 0 15px 15px;
+            background: var(--r-surface-2);
         }
         .service-tile-pac {
             font-size: 0.76rem;
-            color: rgba(255, 255, 255, 0.82);
+            color: #464e5e;
             white-space: nowrap;
+        }
+        .service-tile-grupo {
+            align-self: flex-start;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+            margin-bottom: 4px;
+            color: #464e5e;
+        }
+        .r-grupos-leyenda {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 0 14px;
+        }
+        .r-grupo-chip {
+            display: inline-block;
+            padding: 3px 11px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: var(--tile-fg);
+            border: 1px solid rgba(0, 0, 0, 0.08);
+            background: var(--tile-bg);
+        }
+        /* Microorganismo tóxico */
+        .r-chip--toxico { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; font-weight: 700; }
+        .r-aviso-mini {
+            display: flex; gap: 6px; align-items: flex-start;
+            margin-top: 4px; padding: 4px 8px; border-radius: 6px;
+            background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
+            font-size: 0.74rem; line-height: 1.3;
         }
         .service-tile-proa {
             font-size: 0.72rem;
@@ -2441,8 +2582,29 @@
 @stop
 
 @section('js')
+    @include('partials.aviso-toxico')
     <script>
         $(document).ready(function () {
+            // ── Microorganismo tóxico: aviso informativo al cambiarlo ──────────
+            // En la muestra (texto del laboratorio) el aviso es el del bloque del
+            // caso; en PROA (lista del catálogo) va debajo de la lista.
+            $(document).on('input change', '.microorganismo-info-form input[name$="[microorganismo]"]', function () {
+                var $body = $(this).closest('.card-body');
+                var nombres = $body.find('input[name$="[microorganismo]"]').map(function () { return this.value; }).get();
+                var primero = nombres.find(function (n) { return window.avisoToxico(n); }) || '';
+                window.pintarAvisoToxico($body.children('.js-aviso-toxico')[0], primero);
+            });
+            $(document).on('change', '.js-micro-select', function () {
+                var nombre = this.value ? $(this).find('option:selected').text() : '';
+                window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], nombre);
+            });
+            window.avisosToxicosProa = function () {
+                $('.js-micro-select').each(function () {
+                    if (this.value) { window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], $(this).find('option:selected').text()); }
+                });
+            };
+            window.avisosToxicosProa();
+
             // Rotar ícono de flecha al abrir/cerrar
             $('.collapse').on('show.bs.collapse', function () {
                 var header = $('[data-target="#' + $(this).attr('id') + '"]');
@@ -3130,6 +3292,7 @@
             // por AJAX intercambiando solo el contenedor de resultados.
             // ============================================================
             function reinitDinamico() {
+                window.avisosToxicosProa();
                 inicializarDane();
                 actualizarContadoresTratamiento();
                 setTimeout(dispararCalculos, 200);

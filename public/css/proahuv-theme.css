@@ -57,6 +57,12 @@ body,
     padding: 8px 16px !important;
     min-height: 0 !important;
 }
+/* Con un menú abierto (campana o usuario) la barra sube por encima de las
+   barras fijas del contenido (.r-ctx usa 1020), que si no tapan el panel.
+   Solo mientras está abierto: es transparente y, siempre arriba, quedaría
+   encima de la barra de contexto de Registros al desplazar la página. */
+.main-header.navbar:has(.dropdown-menu.show) { z-index: 1037; }
+
 /* Menos espacio muerto arriba: acercar el contenido al navbar */
 .content-header {
     padding: 2px 1rem 6px !important;

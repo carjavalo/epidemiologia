@@ -21,6 +21,8 @@ class Microorganismo extends Model
      */
     protected $fillable = [
         'descripcion',
+        'es_toxico',
+        'aviso',
     ];
 
     /**
@@ -29,6 +31,7 @@ class Microorganismo extends Model
      * @var array<string, string>
      */
     protected $casts = [
+        'es_toxico' => 'boolean',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
@@ -47,6 +50,8 @@ class Microorganismo extends Model
                 'max:150',
                 'unique:microorganismos,descripcion,' . $id,
             ],
+            'es_toxico' => ['nullable', 'boolean'],
+            'aviso'     => ['nullable', 'string', 'max:500'],
         ];
     }
 
@@ -75,5 +80,46 @@ class Microorganismo extends Model
     public function scopeSearch(Builder $query, string $search): Builder
     {
         return $query->where('descripcion', 'LIKE', "%{$search}%");
+    }
+
+    /**
+     * Microorganismos marcados como tóxicos, con la clave para reconocerlos
+     * dentro del nombre que trae el laboratorio y el aviso que se muestra.
+     *
+     * @return array<int, array{nombre:string, clave:string, aviso:string}>
+     */
+    public static function toxicos(): array
+    {
+        static $cache = null;
+
+        return $cache ??= static::query()->where('es_toxico', true)->orderBy('descripcion')->get()
+            ->map(fn (self $m) => [
+                'nombre' => $m->descripcion,
+                'clave'  => \App\Support\Estandarizador::clave($m->descripcion),
+                'aviso'  => $m->aviso ?: 'Este microorganismo está marcado como tóxico en el catálogo.',
+            ])
+            ->filter(fn ($t) => $t['clave'] !== '')
+            ->values()->all();
+    }
+
+    /**
+     * Aviso del microorganismo tóxico que aparece en un nombre del laboratorio
+     * («Clostridium difficile toxin A/B» contiene «Clostridium difficile»),
+     * o null si no es tóxico. Compara palabras completas.
+     */
+    public static function avisoToxico(?string $nombre): ?array
+    {
+        $clave = ' ' . \App\Support\Estandarizador::clave($nombre) . ' ';
+        if (trim($clave) === '') {
+            return null;
+        }
+
+        foreach (static::toxicos() as $t) {
+            if (str_contains($clave, ' ' . $t['clave'] . ' ')) {
+                return $t;
+            }
+        }
+
+        return null;
     }
 }

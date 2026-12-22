@@ -12,7 +12,7 @@
                 @include('servicios.partials.form')
                 <p class="r-agrupar-pista mt-2">
                     <i class="fas fa-info-circle mr-1"></i>
-                    Si cambias el nombre, las equivalencias que apuntaban al anterior se reapuntan solas.
+                    Si cambias el nombre, sus textos vinculados y sus registros pasan al nombre nuevo.
                 </p>
                 <div class="d-flex justify-content-end mt-3" style="gap:10px;">
                     <a href="{{ route('servicios.index') }}" class="r-btn-tenue" style="color:#6b7280;">Cancelar</a>

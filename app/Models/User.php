@@ -56,6 +56,25 @@ class User extends Authenticatable
         self::PERFIL_EPIDEMIOLOGO => 'Epidemiólogo',
     ];
 
+    /**
+     * Mensajes al validar los datos de una cuenta. Los usan el registro y el
+     * módulo de usuarios; la app no tiene archivos de idioma en español.
+     */
+    public const MENSAJES = [
+        'usuario.required'   => 'Escribe un nombre de usuario.',
+        'usuario.max'        => 'El nombre de usuario no puede pasar de 100 caracteres.',
+        'usuario.unique'     => 'Ese nombre de usuario ya está en uso. Prueba con otro.',
+        'email.required'     => 'Escribe el correo electrónico.',
+        'email.email'        => 'El correo no es válido. Revisa que esté completo, por ejemplo nombre@correo.com.',
+        'email.max'          => 'El correo no puede pasar de 255 caracteres.',
+        'email.unique'       => 'Ya hay una cuenta con ese correo.',
+        'perfil.required'    => 'Elige tu cargo.',
+        'perfil.in'          => 'Elige un cargo de la lista.',
+        'password.required'  => 'Escribe una contraseña.',
+        'password.min'       => 'La contraseña debe tener al menos :min caracteres.',
+        'password.confirmed' => 'Las dos contraseñas no son iguales.',
+    ];
+
     /** ¿El usuario es administrador? */
     public function esAdmin(): bool
     {

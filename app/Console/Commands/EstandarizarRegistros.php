@@ -126,7 +126,13 @@ class EstandarizarRegistros extends Command
         if ($aplicar && $cambios !== []) {
             DB::transaction(function () use ($columna, $cambios) {
                 foreach ($cambios as $original => [$nuevo, $n]) {
-                    DB::table(self::TABLA)->where($columna, $original)->update([$columna => $nuevo]);
+                    DB::table(self::TABLA)->where($columna, $original)->update(
+                        // El texto original del servicio se conserva para poder deshacer
+                        // un vínculo. Va primero: MariaDB asigna de izquierda a derecha.
+                        ($columna === 'ubicacion'
+                            ? ['ubicacion_cruda' => DB::raw('COALESCE(ubicacion_cruda, ubicacion)')]
+                            : []) + [$columna => $nuevo]
+                    );
                 }
             });
             $this->info("  ✔ {$registrosACambiar} registros actualizados en {$columna}.");

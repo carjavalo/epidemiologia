@@ -23,6 +23,12 @@ class Equivalencia extends Model
         self::CATALOGO_SITIO    => 'Sitio',
     ];
 
+    /** Los que se administran en la pantalla de Equivalencias; los servicios, en la suya. */
+    public const CATALOGOS_PANTALLA = [
+        self::CATALOGO_MUESTRA => 'Tipo de muestra',
+        self::CATALOGO_SITIO   => 'Sitio',
+    ];
+
     protected $fillable = [
         'catalogo',
         'clave',

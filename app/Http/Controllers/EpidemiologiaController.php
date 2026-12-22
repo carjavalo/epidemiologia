@@ -23,6 +23,15 @@ class EpidemiologiaController extends Controller
     ];
 
     /**
+     * Datos del paciente, iguales en todos sus microorganismos. Los que van en
+     * el mismo grupo se copian juntos.
+     */
+    private const CAMPOS_PACIENTE = [
+        ['pais_origen', 'departamento', 'municipio'],
+        ['tipo_id'], ['diagnostico_ingreso'], ['asegurador'], ['peso'], ['fecha_ingreso_hosp'],
+    ];
+
+    /**
      * Guardar o actualizar un registro de seguimiento microbiológico.
      * Si viene id se actualiza, si no se crea nuevo.
      */
@@ -129,7 +138,23 @@ class EpidemiologiaController extends Controller
             'puntaje_nnis'            => 'nullable|string|max:100',
             'revision_equipo'         => 'nullable|string|max:100',
             'interconsulta_infectologia'=> 'nullable|string|max:50',
-            'comentarios'             => 'nullable|string',
+            // Campo cerrado: si hay plantillas, solo se acepta una de ellas (o
+            // el comentario que el registro ya tenía, que se conserva).
+            'comentarios'             => ['nullable', 'string', function ($attr, $valor, $fail) use ($request) {
+                $valor = trim((string) $valor);
+                $plantillas = \App\Models\PlantillaObservacion::pluck('descripcion')->map(fn ($t) => trim($t));
+                if ($valor === '' || $plantillas->isEmpty() || $plantillas->contains($valor)) {
+                    return;
+                }
+                // El que ya tenía cualquiera de las muestras del caso: el
+                // formulario muestra lo diligenciado en todas ellas.
+                $ids = array_map('intval', array_keys((array) $request->input('registros', [])));
+                $ids[] = (int) $request->input('id');
+                $anteriores = EpidemiologiaRegistro::whereIn('id', $ids)->pluck('comentarios')->map(fn ($t) => trim((string) $t));
+                if (! $anteriores->contains($valor)) {
+                    $fail('El comentario debe ser una de las plantillas de observaciones.');
+                }
+            }],
             'fecha_insercion'         => 'nullable|date',
             'fecha_retiro'            => 'nullable|date',
             'fecha_dx_infeccion'      => 'nullable|date',
@@ -237,6 +262,13 @@ class EpidemiologiaController extends Controller
             $filasMuestra[(int) $idFila] = $datosFila;
         }
 
+        // Cómo estaba el bloque antes de guardar: distingue un dato que se borró
+        // a propósito de uno que en este bloque nunca se había llenado.
+        $bloqueAntes = EpidemiologiaRegistro::whereIn(
+            'id',
+            array_merge(array_keys($filasMuestra), [(int) $request->input('id')])
+        )->get();
+
         if ($request->filled('id')) {
             $registro = EpidemiologiaRegistro::findOrFail($request->id);
 
@@ -338,11 +370,17 @@ class EpidemiologiaController extends Controller
         // Estos campos son iguales para todos los microorganismos del paciente.
         // Al guardar cualquier bloque, se replican en TODAS las filas del mismo
         // paciente para mantenerlos consistentes con un solo "Registrar".
-        $camposConstantes = ['tipo_id', 'pais_origen', 'departamento', 'municipio', 'diagnostico_ingreso', 'asegurador', 'peso', 'fecha_ingreso_hosp'];
+        // Un dato vacío que aquí nunca tuvo valor no se copia: borraría el que ya
+        // estaba en los otros microorganismos.
         $valoresConstantes = [];
-        foreach ($camposConstantes as $campo) {
-            if ($request->has($campo)) {
-                $valoresConstantes[$campo] = $validated[$campo] ?? null;
+        foreach (self::CAMPOS_PACIENTE as $campos) {
+            $enviados = array_values(array_filter($campos, fn ($c) => $request->has($c)));
+            $conValor = array_filter($enviados, fn ($c) => ($validated[$c] ?? '') !== ''
+                || $bloqueAntes->contains(fn ($m) => trim((string) $m->{$c}) !== ''));
+            if ($conValor) {
+                foreach ($enviados as $campo) {
+                    $valoresConstantes[$campo] = $validated[$campo] ?? null;
+                }
             }
         }
         if (!empty($valoresConstantes) && $registro->paciente_id) {
@@ -375,8 +413,9 @@ class EpidemiologiaController extends Controller
      * microorganismo. Crea un caso nuevo, mueve allí todas las muestras
      * marcadas y limpia los casos que queden vacíos.
      *
-     * Todas las muestras deben ser del mismo paciente. El caso hereda los
-     * datos complementarios de la muestra más antigua (por fecha de toma).
+     * Todas las muestras deben ser del mismo paciente. El caso toma el nombre
+     * de la muestra más antigua y los datos complementarios de todas ellas (ver
+     * CasoMicroorganismo::consolidar), los mismos que mostrará el formulario.
      */
     public function agruparCasos(Request $request)
     {
@@ -400,7 +439,7 @@ class EpidemiologiaController extends Controller
             ], 422);
         }
 
-        // Muestra más antigua (por fecha de toma): de ella salen los datos del caso.
+        // Muestra más antigua (por fecha de toma): da el nombre del caso.
         $base = $muestras->sortBy(fn ($m) => $m->fecha_toma_muestra ?: '9999-12-31')->first();
 
         try {
@@ -414,12 +453,11 @@ class EpidemiologiaController extends Controller
                     'creado_por'          => optional($request->user())->id,
                 ];
 
-                // Copiar los datos complementarios desde la muestra base.
-                foreach (CasoMicroorganismo::CAMPOS_COMPLEMENTARIOS as $campo) {
-                    $atributos[$campo] = $base->{$campo} ?? null;
-                }
-
-                $caso = CasoMicroorganismo::create($atributos);
+                // Mismo orden que en pantalla (de la más reciente a la más antigua)
+                // para que el caso guarde lo mismo que se ve en el formulario.
+                $caso = CasoMicroorganismo::create(
+                    $atributos + CasoMicroorganismo::consolidar($muestras->sortByDesc('fecha_toma_muestra'))
+                );
 
                 // Casos de origen que quedarán potencialmente vacíos tras mover.
                 $casosPrevios = $muestras->pluck('caso_id')->filter()->unique()->values();
