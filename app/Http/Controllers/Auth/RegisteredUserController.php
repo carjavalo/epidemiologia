@@ -10,11 +10,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rules;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class RegisteredUserController extends Controller
 {
+    public const MINIMO_CLAVE = 6;
+
     /**
      * Display the registration view.
      */
@@ -30,14 +32,16 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        // El registro solo pide usuario + contraseña (sin correo). Los errores
-        // van a un "bag" propio ('registro') para que la pantalla mantenga
-        // activa la pestaña de registro y no la de inicio de sesión.
+        // Los errores van a un "bag" propio ('registro') para que la pantalla
+        // mantenga activa la pestaña de registro y no la de inicio de sesión.
+        // El cargo se pide aquí porque de él dependen los campos que ve cada
+        // quien en Registros; no da permisos.
         Validator::make($request->all(), [
             'usuario'  => ['required', 'string', 'max:100', 'unique:'.User::class],
             'email'    => ['required', 'string', 'email', 'max:255', 'unique:'.User::class],
-            'password' => ['required', 'confirmed', Rules\Password::min(6)],
-        ])->validateWithBag('registro');
+            'perfil'   => ['required', Rule::in([...array_keys(User::PERFILES), 'otro'])],
+            'password' => ['required', 'string', 'min:' . self::MINIMO_CLAVE, 'confirmed'],
+        ], User::MENSAJES)->validateWithBag('registro');
 
         $user = User::create([
             'usuario'  => $request->usuario,
@@ -45,6 +49,7 @@ class RegisteredUserController extends Controller
             'email'    => $request->email,   // el correo es ahora la llave de acceso
             'password' => Hash::make($request->password),
             'rol'      => User::ROL_BASICO,   // todo registro nuevo entra como usuario básico
+            'perfil'   => $request->perfil === 'otro' ? null : $request->perfil,
         ]);
 
         event(new Registered($user));

@@ -14,6 +14,7 @@ class Servicio extends Model
 
     protected $fillable = [
         'nombre',
+        'grupo_id',
     ];
 
     protected $casts = [
@@ -30,7 +31,14 @@ class Servicio extends Model
                 'max:150',
                 'unique:servicios,nombre,' . $id,
             ],
+            'grupo_id' => ['nullable', 'integer', 'exists:servicio_grupos,id'],
         ];
+    }
+
+    /** Grupo de clasificación (da el color de la tarjeta en Registros). */
+    public function grupo()
+    {
+        return $this->belongsTo(ServicioGrupo::class, 'grupo_id');
     }
 
     public static function messages(): array
@@ -40,6 +48,7 @@ class Servicio extends Model
             'nombre.string'   => 'El nombre debe ser una cadena de texto.',
             'nombre.max'      => 'El nombre no puede exceder los 150 caracteres.',
             'nombre.unique'   => 'Ya existe un servicio con ese nombre.',
+            'grupo_id.exists' => 'El grupo elegido no existe.',
         ];
     }
 

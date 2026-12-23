@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Equivalencia;
-use App\Models\Servicio;
 use App\Models\Sitio;
 use App\Models\TipMuestra;
 use App\Support\Estandarizador;
@@ -17,14 +16,21 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
 
 /**
- * Equivalencias: cómo se escribe cada servicio o tipo de muestra en la fuente
- * externa, y a qué valor estandarizado corresponde.
+ * Equivalencias: cómo se escribe cada tipo de muestra o sitio en la fuente
+ * externa, y a qué valor estandarizado corresponde. Las de los servicios se
+ * administran en la pantalla de Servicios (ver ServicioTextoController).
  */
 class EquivalenciaController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
+        // Enlaces guardados de cuando los servicios se administraban aquí.
+        if ($request->input('catalogo') === Equivalencia::CATALOGO_SERVICIO) {
+            return redirect()->route('servicios.index', array_filter(['vista' => 'textos', 'q' => $request->input('q')]));
+        }
+
         $equivalencias = Equivalencia::query()
+            ->whereIn('catalogo', array_keys(Equivalencia::CATALOGOS_PANTALLA))
             ->when($request->filled('catalogo'), fn ($q) => $q->where('catalogo', $request->input('catalogo')))
             ->when($request->filled('q'), fn ($q) => $q->search($request->input('q')))
             ->orderBy('catalogo')
@@ -35,7 +41,7 @@ class EquivalenciaController extends Controller
 
         return view('equivalencias.index', [
             'equivalencias' => $equivalencias,
-            'catalogos' => Equivalencia::CATALOGOS,
+            'catalogos' => Equivalencia::CATALOGOS_PANTALLA,
             'totalPendientes' => $this->contarPendientes(),
         ]);
     }
@@ -72,8 +78,12 @@ class EquivalenciaController extends Controller
         }
     }
 
-    public function edit(Equivalencia $equivalencia): View
+    public function edit(Equivalencia $equivalencia): View|RedirectResponse
     {
+        if ($equivalencia->catalogo === Equivalencia::CATALOGO_SERVICIO) {
+            return redirect()->route('servicios.index', ['vista' => 'textos', 'q' => $equivalencia->texto_crudo]);
+        }
+
         return view('equivalencias.edit', $this->opciones() + compact('equivalencia'));
     }
 
@@ -115,11 +125,15 @@ class EquivalenciaController extends Controller
     /**
      * Textos que aparecen en los datos cargados y todavía no tienen equivalencia.
      */
-    public function pendientes(Request $request): View
+    public function pendientes(Request $request): View|RedirectResponse
     {
         $soloCatalogo = $request->input('catalogo');
 
-        if (! array_key_exists((string) $soloCatalogo, Equivalencia::CATALOGOS)) {
+        if ($soloCatalogo === Equivalencia::CATALOGO_SERVICIO) {
+            return redirect()->route('servicios.index', ['vista' => 'textos', 'estado' => 'sin']);
+        }
+
+        if (! array_key_exists((string) $soloCatalogo, Equivalencia::CATALOGOS_PANTALLA)) {
             $soloCatalogo = null;
         }
 
@@ -166,7 +180,7 @@ class EquivalenciaController extends Controller
             'success',
             $creadas === 0
                 ? 'No se marcó ninguna equivalencia.'
-                : "Se crearon {$creadas} equivalencia(s). Los registros ya cargados se actualizan con «Estandarizar registros»."
+                : "Se crearon {$creadas} equivalencia(s). Los registros ya cargados se actualizan con el comando estandarizar:registros --aplicar."
         );
     }
 
@@ -185,7 +199,7 @@ class EquivalenciaController extends Controller
     {
         $resultado = [];
 
-        foreach (array_keys(Equivalencia::CATALOGOS) as $catalogo) {
+        foreach (array_keys(Equivalencia::CATALOGOS_PANTALLA) as $catalogo) {
             if ($soloCatalogo !== null && $catalogo !== $soloCatalogo) {
                 continue;
             }
@@ -213,9 +227,8 @@ class EquivalenciaController extends Controller
     protected function opciones(): array
     {
         return [
-            'catalogos' => Equivalencia::CATALOGOS,
+            'catalogos' => Equivalencia::CATALOGOS_PANTALLA,
             'valores' => [
-                Equivalencia::CATALOGO_SERVICIO => Servicio::orderBy('nombre')->pluck('nombre')->all(),
                 Equivalencia::CATALOGO_MUESTRA  => TipMuestra::orderBy('descripcion')->pluck('descripcion')->all(),
                 Equivalencia::CATALOGO_SITIO    => Sitio::ordenNatural()->pluck('nombre')->all(),
             ],

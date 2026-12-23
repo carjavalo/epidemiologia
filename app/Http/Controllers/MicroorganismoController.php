@@ -50,7 +50,8 @@ class MicroorganismoController extends Controller
                 $data = $microorganismos->map(function ($microorganismo) {
                     return [
                         'id' => $microorganismo->id,
-                        'descripcion' => $microorganismo->descripcion,
+                        'descripcion' => e($microorganismo->descripcion)
+                            . ($microorganismo->es_toxico ? ' <span class="badge badge-warning ml-1" title="' . e($microorganismo->aviso) . '">Tóxico</span>' : ''),
                         'created_at' => $microorganismo->created_at->format('d/m/Y H:i'),
                         'updated_at' => $microorganismo->updated_at->format('d/m/Y H:i'),
                         'actions' => view('microorganismo.partials.actions', compact('microorganismo'))->render(),
@@ -107,7 +108,7 @@ class MicroorganismoController extends Controller
                     ->withInput();
             }
 
-            Microorganismo::create($request->only(['descripcion']));
+            Microorganismo::create($this->datos($request));
 
             return redirect()->route('microorganismo.index')
                 ->with('success', 'Microorganismo creado exitosamente.');
@@ -161,7 +162,7 @@ class MicroorganismoController extends Controller
                     ->withInput();
             }
 
-            $microorganismo->update($request->only(['descripcion']));
+            $microorganismo->update($this->datos($request));
 
             return redirect()->route('microorganismo.index')
                 ->with('success', 'Microorganismo actualizado exitosamente.');
@@ -203,5 +204,15 @@ class MicroorganismoController extends Controller
             return redirect()->route('microorganismo.index')
                 ->with('error', 'Error al eliminar el microorganismo: ' . $e->getMessage());
         }
+    }
+
+    /** Campos del formulario; la casilla «tóxico» sin marcar no llega. */
+    private function datos(Request $request): array
+    {
+        return [
+            'descripcion' => $request->input('descripcion'),
+            'es_toxico'   => $request->boolean('es_toxico'),
+            'aviso'       => $request->boolean('es_toxico') ? ($request->filled('aviso') ? trim($request->input('aviso')) : null) : null,
+        ];
     }
 }

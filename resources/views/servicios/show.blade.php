@@ -14,23 +14,30 @@
             <h3>{{ $servicio->nombre }}</h3>
         </div>
         <div class="r-ctx-nums">
-            <span class="r-chip r-chip--neut"><b>{{ $servicio->equivalencias->count() }}</b>&nbsp;equivalencias</span>
+            @if($servicio->grupo)
+                <span class="r-chip" style="background:{{ $servicio->grupo->color }};color:{{ $servicio->grupo->colorTexto() }};" title="{{ $servicio->grupo->etiqueta(null) }}">{{ $servicio->grupo->nombre ?? 'Solo color' }}</span>
+            @else
+                <span class="r-chip r-chip--neut">Sin grupo</span>
+            @endif
+            <span class="r-chip r-chip--neut"><b>{{ number_format($registros, 0, ',', '.') }}</b>&nbsp;{{ $registros === 1 ? 'registro' : 'registros' }}</span>
         </div>
     </div>
 
     <div class="card">
         <div class="card-body">
             <div class="r-sec-head r-sec-head--suelta">
-                <h4>Textos de la fuente que llegan a este servicio</h4>
+                <h4>Cómo llega escrito en los archivos</h4>
             </div>
-            @forelse($servicio->equivalencias->sortBy('texto_crudo') as $eq)
-                <span class="r-chip r-chip--blanco mr-1 mb-1" style="font-family:ui-monospace,Menlo,monospace;">{{ $eq->texto_crudo }}</span>
+            @forelse($textos as $t)
+                <span class="r-chip r-chip--blanco mr-1 mb-1" style="font-family:ui-monospace,Menlo,monospace;">{{ $t['texto'] }}</span>
             @empty
                 <p class="text-muted mb-0">
-                    Ningún texto crudo apunta todavía a este servicio.
-                    <a href="{{ route('equivalencias.create') }}">Crear una equivalencia</a>.
+                    Solo se reconoce cuando llega con su propio nombre.
                 </p>
             @endforelse
+            <p class="mb-0 mt-3">
+                <a href="{{ route('servicios.index', ['abrir' => $servicio->id]) }}"><i class="fas fa-link mr-1"></i>Vincular o quitar textos</a>
+            </p>
         </div>
     </div>
 @stop

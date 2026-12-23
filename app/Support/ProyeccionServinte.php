@@ -501,6 +501,7 @@ class ProyeccionServinte
             }
 
             $cambios = [];
+            $cruda = []; // el servicio como venía en SERVINTE; no cuenta como campo llenado
 
             // ── nivel atencion: hay que saber en que episodio fue la muestra ──
             $anclaje = $resolvedor->anclar($s->identificador_unico, $s->fecha_toma_muestra);
@@ -524,6 +525,7 @@ class ProyeccionServinte
                             Estandarizador::SERVICIO,
                             $servicio
                         );
+                        $cruda = ['ubicacion_cruda' => $servicio];
                     }
                 }
 
@@ -561,7 +563,7 @@ class ProyeccionServinte
                 $campos[$campo]++;
             }
 
-            DB::table('seguimiento_microbiologico')->where('id', $s->id)->update($cambios);
+            DB::table('seguimiento_microbiologico')->where('id', $s->id)->update($cambios + $cruda);
         }
 
         if ($atenciones === 0) {

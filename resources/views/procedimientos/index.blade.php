@@ -14,7 +14,7 @@
         </div>
         <div class="proc-head-actions">
             <button type="button" class="btn btn-outline-primary" data-toggle="modal" data-target="#modalImportarEpidemiologia">
-                <i class="fas fa-vial mr-1"></i> 1 · Epidemiología
+                <i class="fas fa-database mr-1"></i> 1 · Importar bases de datos
             </button>
             <button type="button"
                     class="btn btn-primary"
@@ -23,6 +23,13 @@
                     @if(($totalPacientes ?? 0) === 0) disabled title="Primero debe importar el archivo de epidemiología" @endif>
                 <i class="fas fa-file-upload mr-1"></i> 2 · PROA
             </button>
+            @if($manual['puede'])
+                <button type="button" class="btn btn-outline-primary"
+                        data-toggle="modal" data-target="#modalRegistroManual"
+                        @if($totalSeguimientos === 0) disabled title="Primero debe importar el archivo de laboratorio (epidemiología)" @endif>
+                    <i class="fas fa-user-plus mr-1"></i> 3 · Registro manual
+                </button>
+            @endif
         </div>
     </div>
 @stop
@@ -36,7 +43,14 @@
             <div class="proc-cell proc-cell--full">
                 <div class="proc-flash proc-flash--ok">
                     <i class="fas fa-check-circle"></i>
-                    <span>{{ session('success') }}</span>
+                    <span>
+                        {{ session('success') }}
+                        @if(session('registro_manual'))
+                            <a href="{{ session('registro_manual')['url'] }}" class="ml-1" style="font-weight:700;">
+                                Abrir a {{ session('registro_manual')['nombre'] }} en Registros <i class="fas fa-arrow-right"></i>
+                            </a>
+                        @endif
+                    </span>
                 </div>
             </div>
         @endif
@@ -145,6 +159,32 @@
             </div>
         </div>
 
+        {{-- ── Registro manual ──────────────────────────────────────────── --}}
+        @if($manual['puede'])
+            <div class="proc-cell proc-cell--full">
+                <div class="proc-card proc-card--manual">
+                    <div class="proc-card-head" style="margin-bottom:0;align-items:center;">
+                        <span class="proc-ico proc-ico--manual"><i class="fas fa-user-plus"></i></span>
+                        <div>
+                            <h3>Registro manual de paciente y caso</h3>
+                            <p class="proc-card-sub">
+                                Para el paciente o la muestra que no vino en el archivo de laboratorio. Se registra el paciente
+                                (o se completa si ya existe) con su microorganismo, y después se diligencia en Registros.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-outline-primary" style="margin-left:auto;white-space:nowrap;"
+                                data-toggle="modal" data-target="#modalRegistroManual"
+                                @if($totalSeguimientos === 0) disabled title="Primero debe importar el archivo de laboratorio (epidemiología)" @endif>
+                            <i class="fas fa-user-plus mr-1"></i> Registrar paciente
+                        </button>
+                    </div>
+                    @if($totalSeguimientos === 0)
+                        <p class="proc-hint">Primero importa el archivo de laboratorio (paso 1): el registro manual es para completar lo que no traiga.</p>
+                    @endif
+                </div>
+            </div>
+        @endif
+
         {{-- ── Listado de procedimientos ────────────────────────────────── --}}
         <div class="proc-cell proc-cell--full">
             <div class="proc-card proc-card--tabla">
@@ -221,7 +261,11 @@
     {{-- Modales de importación                                            --}}
     {{-- ================================================================= --}}
 
-    {{-- Modal 1: importación de Epidemiología (base madre) --}}
+    @if($manual['puede'])
+        @include('procedimientos.partials.registro-manual')
+    @endif
+
+    {{-- Modal 1: importación de las bases de datos (Epidemiología y PROA / Servinte) --}}
     <div class="modal fade" id="modalImportarEpidemiologia" tabindex="-1" role="dialog" aria-hidden="true">
         <div class="modal-dialog" role="document">
             <div class="modal-content">
@@ -229,7 +273,7 @@
                     @csrf
                     <div class="modal-header">
                         <h5 class="modal-title">
-                            <i class="fas fa-vial mr-1"></i> Paso 1 · Importar Epidemiología
+                            <i class="fas fa-database mr-1"></i> Paso 1 · Importar bases de datos
                         </h5>
                         <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
                             <span aria-hidden="true">&times;</span>
@@ -237,8 +281,8 @@
                     </div>
                     <div class="modal-body">
                         <p class="text-muted small">
-                            Carga la <strong>base madre de epidemiología</strong> (pacientes, microorganismos y antibiogramas)
-                            y, opcionalmente, el archivo <strong>PROA</strong>.
+                            Aquí se suben las dos bases: <strong>Epidemiología</strong> (pacientes, microorganismos y antibiogramas)
+                            y <strong>PROA / Servinte</strong> (antimicrobianos). Puedes subir las dos juntas o solo una.
                             Formatos: <strong>.xlsx, .ods, .csv o .txt</strong>.
                         </p>
                         <div class="alert alert-info py-2 small">
@@ -425,6 +469,14 @@
         background: #eef1fa; color: #2a377e; font-size: 1rem;
     }
     .proc-ico--proa { background: #e9f3ee; color: #2e7d5b; }
+    .proc-card--manual { border-top: 3px solid #7c5cbf; padding: 18px 24px; }
+    .proc-ico--manual { background: #f1ecfa; color: #7c5cbf; }
+    #modalRegistroManual .rm-tit { font-size: .9rem; font-weight: 700; color: #262b34; margin: 4px 0 10px;
+                                   display: flex; align-items: center; gap: 8px; }
+    #modalRegistroManual .rm-num { width: 22px; height: 22px; border-radius: 50%; background: #2a377e; color: #fff;
+                                   display: inline-flex; align-items: center; justify-content: center; font-size: .75rem; }
+    #modalRegistroManual label { font-size: .82rem; font-weight: 600; margin-bottom: 3px; }
+    #modalRegistroManual .form-row + .rm-tit { margin-top: 10px; padding-top: 14px; border-top: 1px solid #eef0f5; }
     .proc-badge {
         margin-left: auto;
         background: #eef1fa; color: #2a377e;
@@ -527,6 +579,53 @@
 @stop
 
 @section('js')
+    @if($manual['puede'])
+        @include('partials.aviso-toxico')
+        <script>
+            (function () {
+                var $modal = $('#modalRegistroManual');
+                if (!$modal.length) { return; }
+
+                // Si el envío falló, el modal vuelve abierto con lo escrito.
+                if ($modal.data('abrir') == 1) { $modal.modal('show'); }
+
+                // Microorganismo tóxico: aviso informativo al escribirlo o elegirlo.
+                var micro = document.getElementById('rm-micro');
+                var aviso = $modal.find('.js-aviso-toxico')[0];
+                var revisar = function () { window.pintarAvisoToxico(aviso, micro.value); };
+                micro.addEventListener('input', revisar);
+                micro.addEventListener('change', revisar);
+                revisar();
+
+                // Paciente existente: se prellenan sus datos para no escribirlos
+                // dos veces ni distinto de lo que la base ya tiene.
+                var doc = document.getElementById('rm-documento');
+                var estado = $modal.find('.js-rm-estado');
+                var ultimo = null;
+                var buscar = function () {
+                    var valor = doc.value.replace(/[\s.]+/g, '');
+                    if (valor === '' || valor === ultimo) { return; }
+                    ultimo = valor;
+                    estado.removeClass('text-success text-info').text('Buscando…');
+                    $.getJSON(doc.dataset.url, { documento: valor }).done(function (p) {
+                        if (!p.existe) {
+                            estado.addClass('text-info').text('Paciente nuevo: se creará con estos datos.');
+                            return;
+                        }
+                        var poner = function (id, val) { var el = document.getElementById(id); if (val && !el.value) { el.value = val; } };
+                        poner('rm-nombre', p.nombre);
+                        poner('rm-tipo-doc', p.tipo_identificacion);
+                        poner('rm-nacimiento', p.fecha_nacimiento);
+                        poner('rm-sexo', p.sexo);
+                        poner('rm-historia', p.id_historia);
+                        estado.addClass('text-success').text('Paciente existente (' + p.muestras + ' muestra(s)): se le agrega este caso.');
+                    }).fail(function () { estado.text(''); ultimo = null; });
+                };
+                doc.addEventListener('change', buscar);
+                doc.addEventListener('blur', buscar);
+            })();
+        </script>
+    @endif
     <script>
         $(document).ready(function () {
             // Actualizar el label del input de archivo

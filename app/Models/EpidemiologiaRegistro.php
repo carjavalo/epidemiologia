@@ -27,7 +27,8 @@ class EpidemiologiaRegistro extends Model
         // codigo_lis  = código interno del laboratorio. Son dos cosas distintas.
         'nombre', 'id_historia', 'codigo_lis', 'fecha_nacimiento', 'sexo', 'identificador_unico',
         // Sección 2 — Microbiología
-        'tipo_muestra', 'n_reporte', 'sede', 'ubicacion', 'fecha_toma_muestra', 'fecha_reporte',
+        // ubicacion_cruda = el servicio tal como llegó en el archivo (ver TextosServicio).
+        'tipo_muestra', 'n_reporte', 'sede', 'ubicacion', 'ubicacion_cruda', 'fecha_toma_muestra', 'fecha_reporte',
         'microorganismo', 'cultivo_num', 'sensibles', 'intermedios', 'resistentes', 'marcadores_resistencia',
         // Sección 3 — Booleans
         'tiene_procedimiento', 'tiene_intervencion_proa', 'caso_cerrado', 'mortalidad',

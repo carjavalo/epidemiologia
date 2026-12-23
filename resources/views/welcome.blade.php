@@ -101,6 +101,10 @@
         }
         .btn-primary:hover { background: var(--pa-navy-2); }
         .form-check-label { font-size: .88rem; color: #5a6172; }
+        .form-select { border: 1px solid #dfe2ec; border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
+        .form-select:focus { border-color: var(--pa-accent); box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.12); }
+        .form-text { font-size: .8rem; color: #5a6172; }
+        .aviso { background: #fdf3e2; color: #8a6116; border-radius: 10px; padding: 10px 12px; font-size: .88rem; margin-bottom: 18px; }
 
         @media (max-width: 767.98px) {
             .brand-side { flex: 0 0 100%; max-width: 100%; padding: 30px 28px; }
@@ -109,6 +113,11 @@
     </style>
 </head>
 <body>
+    @php
+        // Pestaña activa: registro si se entró por /register o si falló el
+        // registro; un error de ingreso siempre deja la de ingreso.
+        $enRegistro = $errors->registro->any() || (request()->routeIs('register') && ! $errors->any());
+    @endphp
     <div class="auth-card">
         <div class="auth-row">
             <!-- Marca institucional -->
@@ -127,16 +136,21 @@
             <div class="form-side">
                 <ul class="nav nav-tabs" id="authTabs" role="tablist">
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link {{ $errors->registro->any() ? '' : 'active' }}" id="login-tab" data-bs-toggle="tab" data-bs-target="#login" type="button" role="tab" aria-controls="login" aria-selected="true">Iniciar Sesión</button>
+                        {{-- Son enlaces para que las pestañas abran aunque no cargue el script de Bootstrap. --}}
+                        <a class="nav-link {{ $enRegistro ? '' : 'active' }}" id="login-tab" href="{{ route('login') }}" data-bs-toggle="tab" data-bs-target="#login" role="tab" aria-controls="login" aria-selected="{{ $enRegistro ? 'false' : 'true' }}">Iniciar Sesión</a>
                     </li>
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link {{ $errors->registro->any() ? 'active' : '' }}" id="register-tab" data-bs-toggle="tab" data-bs-target="#register" type="button" role="tab" aria-controls="register" aria-selected="false">Registrarse</button>
+                        <a class="nav-link {{ $enRegistro ? 'active' : '' }}" id="register-tab" href="{{ route('register') }}" data-bs-toggle="tab" data-bs-target="#register" role="tab" aria-controls="register" aria-selected="{{ $enRegistro ? 'true' : 'false' }}">Registrarse</a>
                     </li>
                 </ul>
 
+                @if(session('status'))
+                    <div class="aviso" role="status">{{ session('status') }}</div>
+                @endif
+
                 <div class="tab-content" id="authTabsContent">
                     <!-- Formulario de Login -->
-                    <div class="tab-pane fade {{ $errors->registro->any() ? '' : 'show active' }}" id="login" role="tabpanel" aria-labelledby="login-tab">
+                    <div class="tab-pane fade {{ $enRegistro ? '' : 'show active' }}" id="login" role="tabpanel" aria-labelledby="login-tab">
                         <h3>Iniciar Sesión</h3>
 
                         <form method="POST" action="{{ route('login') }}">
@@ -144,7 +158,7 @@
 
                             <div class="mb-3">
                                 <label for="login_email" class="form-label">Correo electrónico</label>
-                                <input type="email" class="form-control @error('email') is-invalid @enderror" id="login_email" name="email" value="{{ old('email') }}" required autocomplete="email" autofocus>
+                                <input type="email" class="form-control @error('email') is-invalid @enderror" id="login_email" name="email" value="{{ $enRegistro ? '' : old('email') }}" required autocomplete="email" @if(! $enRegistro) autofocus @endif>
                                 @error('email')
                                     <span class="invalid-feedback" role="alert"><strong>{{ $message }}</strong></span>
                                 @enderror
@@ -166,13 +180,13 @@
                             <div class="d-grid gap-2">
                                 <button type="submit" class="btn btn-primary">Iniciar Sesión</button>
                             </div>
-                            {{-- El acceso es por usuario (sin correo); el restablecimiento
-                                 de contraseña lo hace un administrador desde Configuración › Usuarios. --}}
+                            {{-- La contraseña la cambia un administrador desde Configuración › Usuarios. --}}
+                            <p class="form-text text-center mt-3 mb-0">¿Olvidaste tu contraseña? Pídele a un administrador que te ponga una nueva.</p>
                         </form>
                     </div>
 
                     <!-- Formulario de Registro -->
-                    <div class="tab-pane fade {{ $errors->registro->any() ? 'show active' : '' }}" id="register" role="tabpanel" aria-labelledby="register-tab">
+                    <div class="tab-pane fade {{ $enRegistro ? 'show active' : '' }}" id="register" role="tabpanel" aria-labelledby="register-tab">
                         <h3>Crear Cuenta</h3>
 
                         <form method="POST" action="{{ route('register') }}">
@@ -180,31 +194,52 @@
 
                             <div class="mb-3">
                                 <label for="register_usuario" class="form-label">Usuario</label>
-                                <input type="text" class="form-control @error('usuario', 'registro') is-invalid @enderror" id="register_usuario" name="usuario" value="{{ old('usuario') }}" required autocomplete="username">
+                                <input type="text" class="form-control @error('usuario', 'registro') is-invalid @enderror" id="register_usuario" name="usuario" value="{{ old('usuario') }}" required maxlength="100" autocomplete="name" aria-describedby="ayuda_usuario" @if($enRegistro) autofocus @endif>
                                 @error('usuario', 'registro')
                                     <span class="invalid-feedback" role="alert"><strong>{{ $message }}</strong></span>
                                 @enderror
+                                <div class="form-text" id="ayuda_usuario">Así aparecerás en el sistema. Puede ser tu nombre.</div>
                             </div>
 
                             <div class="mb-3">
                                 <label for="register_email" class="form-label">Correo electrónico</label>
-                                <input type="email" class="form-control @error('email', 'registro') is-invalid @enderror" id="register_email" name="email" value="{{ old('email') }}" required autocomplete="email">
+                                <input type="email" class="form-control @error('email', 'registro') is-invalid @enderror" id="register_email" name="email" value="{{ $enRegistro ? old('email') : '' }}" required maxlength="255" autocomplete="email" aria-describedby="ayuda_email">
                                 @error('email', 'registro')
+                                    <span class="invalid-feedback" role="alert"><strong>{{ $message }}</strong></span>
+                                @enderror
+                                <div class="form-text" id="ayuda_email">Con este correo vas a iniciar sesión.</div>
+                            </div>
+
+                            <div class="mb-3">
+                                <label for="register_perfil" class="form-label">Cargo</label>
+                                <select class="form-select @error('perfil', 'registro') is-invalid @enderror" id="register_perfil" name="perfil" required>
+                                    <option value="">Elige tu cargo</option>
+                                    @foreach(\App\Models\User::PERFILES + ['otro' => 'Otro'] as $valor => $cargo)
+                                        <option value="{{ $valor }}" @selected(old('perfil') === $valor)>{{ $cargo }}</option>
+                                    @endforeach
+                                </select>
+                                @error('perfil', 'registro')
                                     <span class="invalid-feedback" role="alert"><strong>{{ $message }}</strong></span>
                                 @enderror
                             </div>
 
                             <div class="mb-3">
                                 <label for="register_password" class="form-label">Contraseña</label>
-                                <input type="password" class="form-control @error('password', 'registro') is-invalid @enderror" id="register_password" name="password" required autocomplete="new-password">
+                                <input type="password" class="form-control @error('password', 'registro') is-invalid @enderror" id="register_password" name="password" required minlength="{{ \App\Http\Controllers\Auth\RegisteredUserController::MINIMO_CLAVE }}" autocomplete="new-password" aria-describedby="ayuda_clave">
                                 @error('password', 'registro')
                                     <span class="invalid-feedback" role="alert"><strong>{{ $message }}</strong></span>
                                 @enderror
+                                <div class="form-text" id="ayuda_clave">Mínimo {{ \App\Http\Controllers\Auth\RegisteredUserController::MINIMO_CLAVE }} caracteres.</div>
                             </div>
 
                             <div class="mb-3">
                                 <label for="password_confirmation" class="form-label">Confirmar Contraseña</label>
                                 <input type="password" class="form-control" id="password_confirmation" name="password_confirmation" required autocomplete="new-password">
+                            </div>
+
+                            <div class="mb-3 form-check">
+                                <input type="checkbox" class="form-check-input" id="ver_clave">
+                                <label class="form-check-label" for="ver_clave">Mostrar contraseña</label>
                             </div>
 
                             <div class="d-grid gap-2">
@@ -219,5 +254,24 @@
 
     <!-- Bootstrap JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        document.getElementById('ver_clave').addEventListener('change', function () {
+            ['register_password', 'password_confirmation'].forEach(function (id) {
+                document.getElementById(id).type = this.checked ? 'text' : 'password';
+            }, this);
+        });
+
+        // Un solo envío: con doble clic, el segundo llegaba con la sesión ya
+        // cambiada y mostraba «página vencida» aunque la cuenta se había creado.
+        document.querySelectorAll('.form-side form').forEach(function (form) {
+            form.addEventListener('submit', function () {
+                form.querySelector('[type=submit]').disabled = true;
+            });
+        });
+        // Al volver con el botón Atrás el navegador conserva el botón apagado.
+        window.addEventListener('pageshow', function () {
+            document.querySelectorAll('.form-side [type=submit]').forEach(function (b) { b.disabled = false; });
+        });
+    </script>
 </body>
 </html>

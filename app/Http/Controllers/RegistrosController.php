@@ -90,6 +90,12 @@ class RegistrosController extends Controller
 
         $serviciosNombres = $serviciosPaginados->pluck('ubicacion');
 
+        // Grupo de clasificación de cada servicio de la página: su color pinta
+        // la tarjeta. Se resuelve por el catálogo y sus equivalencias porque la
+        // ubicación llega tal cual vino en el archivo.
+        $gruposServicio = \App\Support\GruposServicio::deUbicaciones($serviciosNombres);
+        $gruposLeyenda = \App\Models\ServicioGrupo::with('servicios')->orderBy('orden')->orderBy('nombre')->get();
+
         // ── Aviso "paciente solo-PROA": si se busca un documento/historia que NO
         // tiene registros de microbiología pero SÍ tiene tratamiento en PROA,
         // se avisa (evita el desconcertante "No se encontraron servicios"). ──
@@ -398,6 +404,10 @@ class RegistrosController extends Controller
             // texto libre y el sitio un array escrito a mano en la vista.
             'servicios'           => \App\Models\Servicio::orderBy('nombre')->pluck('nombre')->all(),
             'sitios'              => \App\Models\Sitio::ordenNatural()->pluck('nombre')->all(),
+            // Comentarios del formulario de epidemiología: lista cerrada de
+            // plantillas. Vacía = el campo sigue siendo texto libre.
+            'plantillasObservaciones' => \App\Models\PlantillaObservacion::orderBy('descripcion')
+                ->pluck('descripcion')->map(fn ($t) => trim($t))->filter()->unique()->values(),
             // Catálogo CIE-10 para el buscador de diagnóstico (solo en la vista de
             // pacientes, que es donde se muestran los formularios).
             'diagnosticos'        => $servicioSeleccionado
@@ -405,7 +415,19 @@ class RegistrosController extends Controller
                 : collect(),
         ];
 
+        // Cuántos microorganismos tiene cada paciente en total, no solo en este
+        // servicio: decide si se ofrece copiarles los datos del paciente. Un caso
+        // cuenta como uno aunque sus muestras traigan nombres distintos.
+        $microsPorPaciente = $servicioSeleccionado
+            ? EpidemiologiaRegistro::whereIn('paciente_id', $seguimientos->pluck('paciente_id')->unique()->values())
+                ->get(['id', 'paciente_id', 'caso_id', 'ubicacion', 'microorganismo'])
+                ->toBase()
+                ->groupBy('paciente_id')
+                ->map(fn ($filas) => $filas->unique(fn ($f) => \App\Models\CasoMicroorganismo::claveBloque($f))->count())
+            : collect();
+
         return view('registros.index', [
+            'microsPorPaciente'     => $microsPorPaciente,
             'serviciosPaginados'    => $serviciosPaginados,
             'dataPorServicio'       => $dataPorServicio,
             'search'                => $search,
@@ -419,6 +441,8 @@ class RegistrosController extends Controller
             'aniosDisponibles'      => $aniosDisponibles,
             'proaCountPorServicio'  => $proaCountPorServicio,
             'pacientesCountPorServicio' => $pacientesCountPorServicio,
+            'gruposServicio'        => $gruposServicio,
+            'gruposLeyenda'         => $gruposLeyenda,
             'pacientesPaginados'    => $pacientesPaginados,
             // Datos recuperados de SERVINTE, indexados por paciente_id.
             'servinte'              => $servinte,

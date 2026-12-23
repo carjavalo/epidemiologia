@@ -57,6 +57,12 @@ body,
     padding: 8px 16px !important;
     min-height: 0 !important;
 }
+/* Con un menú abierto (campana o usuario) la barra sube por encima de las
+   barras fijas del contenido (.r-ctx usa 1020), que si no tapan el panel.
+   Solo mientras está abierto: es transparente y, siempre arriba, quedaría
+   encima de la barra de contexto de Registros al desplazar la página. */
+.main-header.navbar:has(.dropdown-menu.show) { z-index: 1037; }
+
 /* Menos espacio muerto arriba: acercar el contenido al navbar */
 .content-header {
     padding: 2px 1rem 6px !important;
@@ -158,23 +164,34 @@ body.sidebar-mini-xs .main-sidebar {
     left: 0 !important;
     bottom: 0 !important;
     height: 100vh !important;
-    min-height: 100vh !important;
+    height: 100dvh !important;  /* en celular descuenta la barra del navegador */
+    min-height: 0 !important;
+    display: flex;
+    flex-direction: column;
     border-radius: 0 !important;
     box-shadow: none !important;
-    overflow: hidden;
     z-index: 1038;  /* por encima del contenido, debajo de modales */
 }
-/* Padding interno del sidebar: ocupa todo el alto y su propio scroll interno. */
+/* La marca queda fija arriba y el menú ocupa SOLO el alto que sobra. Con 100vh
+   propio se salía de la pantalla lo que mide la marca y los últimos ítems
+   quedaban cortados en pantallas bajas (laptops). */
+.main-sidebar .brand-link { flex: 0 0 auto; }
 .main-sidebar .sidebar {
-    height: 100vh;
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;              /* sin esto el flex no deja aparecer el scroll */
     padding: 6px 6px 10px;
     overflow-x: hidden;
     overflow-y: auto;
-    scrollbar-width: none;      /* Firefox */
-    -ms-overflow-style: none;   /* IE/Edge */
+    overscroll-behavior: contain;   /* al llegar al final no arrastra la página */
+    /* Barra delgada y clara sobre el azul, sin franja gris. Solo sale si hace falta. */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.45) transparent;
 }
-/* Ocultar la barra de scroll (evita la franja gris junto al sidebar) */
-.main-sidebar .sidebar::-webkit-scrollbar { width: 0; height: 0; display: none; }
+/* Navegadores que no leen scrollbar-color */
+.main-sidebar .sidebar::-webkit-scrollbar { width: 8px; }
+.main-sidebar .sidebar::-webkit-scrollbar-thumb,
+.main-sidebar .sidebar::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.45); border: 0; border-radius: 8px; }
 .main-sidebar { overflow: hidden !important; }
 .main-sidebar .brand-link { padding: .9rem 1rem; margin-bottom: .25rem; }
 /* El panel de usuario del sidebar se oculta: es redundante (el avatar/usuario

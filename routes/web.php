@@ -35,12 +35,41 @@ Route::middleware('auth')->group(function () {
     // Conteo de IAAS por rango de fechas personalizable (req. 12)
     Route::get('iaas/conteo', [App\Http\Controllers\IaasController::class, 'conteo'])->name('iaas.conteo');
 
+    // Indicadores por servicio: días cama y días dispositivo (reemplaza las hojas de Google).
+    // Tablero, exportación y captura mensual para todos; configuración, importación y
+    // reabrir un mes cerrado solo para administradores.
+    Route::controller(App\Http\Controllers\IndicadorController::class)->prefix('indicadores')->name('indicadores.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('exportar', 'exportar')->name('exportar');
+        Route::get('captura', 'captura')->name('captura');
+        Route::post('captura', 'guardarCaptura')->name('captura.guardar');
+        Route::post('captura/copiar', 'copiarMes')->name('captura.copiar');
+        Route::post('cierre', 'cerrar')->name('cerrar');
+
+        Route::middleware('can:admin')->group(function () {
+            Route::delete('cierre', 'reabrir')->name('reabrir');
+            Route::get('configuracion', 'configuracion')->name('configuracion');
+            Route::post('configuracion/reglas', 'guardarReglas')->name('reglas');
+            Route::post('configuracion/salas', 'guardarSalas')->name('salas');
+            Route::post('configuracion/camas', 'agregarCamas')->name('camas');
+            Route::delete('configuracion/camas/{capacidad}', 'eliminarCamas')->name('camas.eliminar');
+            Route::post('configuracion/servicios', 'guardarServicios')->name('servicios');
+            Route::post('importar', 'importar')->name('importar');
+        });
+    });
+
     // Notificaciones (campana de la barra superior)
     Route::post('notificaciones/leer-todas', [App\Http\Controllers\NotificacionController::class, 'leerTodas'])->name('notificaciones.leerTodas');
     Route::get('notificaciones/{notificacion}/leer', [App\Http\Controllers\NotificacionController::class, 'leer'])->name('notificaciones.leer');
     Route::delete('notificaciones/{notificacion}', [App\Http\Controllers\NotificacionController::class, 'eliminar'])->name('notificaciones.eliminar');
     Route::delete('notificaciones', [App\Http\Controllers\NotificacionController::class, 'vaciar'])->name('notificaciones.vaciar');
     
+    // Registro manual de un paciente y su caso (lo que no vino en el archivo de laboratorio)
+    Route::get('procedimientos/registro-manual/paciente', [App\Http\Controllers\RegistroManualController::class, 'paciente'])
+        ->name('registro-manual.paciente');
+    Route::post('procedimientos/registro-manual', [App\Http\Controllers\RegistroManualController::class, 'store'])
+        ->name('registro-manual.store');
+
     // Rutas de procedimientos (solo lectura)
     Route::resource('procedimientos', ProcedimientoController::class)->except(['create', 'store']);
 
@@ -84,8 +113,22 @@ Route::middleware('auth')->group(function () {
         // Rutas de tipo de muestra
         Route::resource('tip-muestra', App\Http\Controllers\TipMuestraController::class);
 
+        // Textos con que llega cada servicio en los archivos (pestaña de Servicios)
+        Route::controller(App\Http\Controllers\ServicioTextoController::class)
+            ->prefix('servicios/textos')->name('servicios.textos.')
+            ->group(function () {
+                Route::post('/', 'store')->name('store');
+                Route::post('aplicar', 'aplicar')->name('aplicar');
+                Route::delete('{equivalencia}', 'destroy')->name('destroy');
+            });
+
         // Catálogo de servicios (ubicaciones estandarizadas)
         Route::resource('servicios', App\Http\Controllers\ServicioController::class);
+
+        // Grupos de clasificación de servicios (color de las tarjetas en Registros)
+        Route::resource('servicio-grupos', App\Http\Controllers\ServicioGrupoController::class)
+            ->only(['store', 'update', 'destroy'])
+            ->parameters(['servicio-grupos' => 'grupo']);
 
         // Catálogo del campo SITIO del formulario de epidemiología
         Route::resource('sitios', App\Http\Controllers\SitioController::class);
@@ -139,6 +182,7 @@ Route::middleware('auth')->group(function () {
     Route::get('epidemiologia', [App\Http\Controllers\EpidemiologiaController::class, 'index'])->name('epidemiologia.index');
     Route::post('epidemiologia/guardar', [App\Http\Controllers\EpidemiologiaController::class, 'guardar'])->name('epidemiologia.guardar');
     Route::post('epidemiologia/casos/agrupar', [App\Http\Controllers\EpidemiologiaController::class, 'agruparCasos'])->name('epidemiologia.casos.agrupar');
+    Route::post('epidemiologia/paciente/copiar-datos', [App\Http\Controllers\EpidemiologiaController::class, 'copiarDatosPaciente'])->name('epidemiologia.paciente.copiar');
     Route::get('epidemiologia/obtener/{idProcedimiento}', [App\Http\Controllers\EpidemiologiaController::class, 'obtener'])->name('epidemiologia.obtener');
 
     // Vaciado de bases (acciones destructivas): solo administradores

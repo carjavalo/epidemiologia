@@ -900,6 +900,7 @@ class SeguimientoMicrobiologicoController extends Controller
                                                 Estandarizador::SERVICIO,
                                                 $this->limpiarValor($f['ubicacion'])
                                             ),
+                'ubicacion_cruda'        => $this->limpiarValor($f['ubicacion']),
                 'fecha_toma_muestra'     => $this->normalizarFecha($f['fecha_toma_muestra']),
                 'microorganismo'         => $this->limpiarValor($f['microorganismo']),
                 'cultivo_num'            => $this->limpiarValor($f['cultivo_num']),

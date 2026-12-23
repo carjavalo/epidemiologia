@@ -24,9 +24,26 @@ class ProcedimientoController extends Controller
         $totalDetallesProa = Procedimiento::count();
         $totalIntervenciones = IntervencionProa::count();
 
+        // Catálogos del formulario de registro manual.
+        $manual = [
+            'servicios'       => \App\Models\Servicio::with('grupo')->orderBy('nombre')->get(),
+            'tiposMuestra'    => \App\Models\TipMuestra::orderBy('descripcion')->pluck('descripcion'),
+            // Los nombres tal como llegan del laboratorio, los más usados primero,
+            // más los del catálogo: así se escriben igual que en el archivo.
+            'microorganismos' => \App\Models\EpidemiologiaRegistro::query()
+                ->whereNotNull('microorganismo')->where('microorganismo', '<>', '')
+                ->groupBy('microorganismo')->orderByRaw('COUNT(*) DESC')->limit(400)
+                ->pluck('microorganismo')
+                ->merge(\App\Models\Microorganismo::pluck('descripcion'))
+                ->map(fn ($m) => trim($m))->unique(fn ($m) => mb_strtolower($m))->sort()->values(),
+            'tiposDocumento'  => \App\Http\Controllers\RegistroManualController::TIPOS_DOCUMENTO,
+            'sedes'           => \App\Http\Controllers\RegistroManualController::SEDES,
+            'puede'           => (bool) auth()->user()?->puedeEditarEpidemiologia(),
+        ];
+
         return view('procedimientos.index', compact(
             'procedimientos', 'totalPacientes', 'totalSeguimientos',
-            'totalDetallesProa', 'totalIntervenciones'
+            'totalDetallesProa', 'totalIntervenciones', 'manual'
         ));
     }
 

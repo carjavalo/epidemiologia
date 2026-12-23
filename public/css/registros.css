@@ -584,6 +584,32 @@
     cursor: pointer;
 }
 
+/* Copiar los datos del paciente a sus otros microorganismos. Va a la derecha del
+   título de la sección; en pantallas angostas baja a su propia línea. */
+.r-btn-copiar {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: #fff;
+    color: var(--r-navy);
+    border: 1px solid var(--r-navy);
+    border-radius: 9px;
+    padding: 6px 13px;
+    font-family: inherit;
+    font-size: .8rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color .18s ease, color .18s ease;
+}
+.r-btn-copiar:hover,
+.r-btn-copiar:focus-visible { background: var(--r-navy); color: #fff; }
+.r-btn-copiar[disabled]     { opacity: .7; cursor: progress; }
+.r-sec-head .r-btn-copiar   { margin-left: auto; }
+.r-copia-lista    { margin: 7px 0 10px; padding-left: 18px; }
+.r-copia-lista li { margin-bottom: 3px; overflow-wrap: anywhere; }
+.r-copia-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* Marca de campo obligatorio */
 .r-req { color: var(--r-pend-fg); font-weight: 700; }
 

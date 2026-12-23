@@ -1,0 +1,56 @@
+sede,orden,nombre,grupos,dispositivos
+Cali,1,UCI 2,uci_adulto|uci_todas,si
+Cali,2,UCI 3,uci_adulto|uci_todas,si
+Cali,3,UCI 4,uci_adulto|uci_todas,si
+Cali,4,UCI 5,uci_adulto|uci_todas,si
+Cali,5,UCI Neurocirugía,uci_adulto|uci_todas,si
+Cali,6,UCI Coronario / UCI Cardio,uci_adulto|uci_todas,si
+Cali,7,UCI Trasplantes,uci_adulto|uci_todas,si
+Cali,8,UCI Critico QX,uci_adulto|uci_todas,si
+Cali,9,Unidad de Quemados (UCI),uci_adulto|uci_todas,si
+Cali,10,Recien Nacido / Cirena,uci_todas,si
+Cali,11,CIPAF,uci_todas,si
+Cali,12,Sala de Recién Nacidos UCIM,,si
+Cali,13,CIPAF UCIM,,si
+Cali,14,Pediatría Urgencias,,si
+Cali,15,Pediatría General,,si
+Cali,16,Anhelo de Vida,,si
+Cali,17,Ana Frank,,si
+Cali,18,UCEP,,si
+Cali,19,Hematoncologia Pediatrico,,si
+Cali,20,UCIM ADULTO,hosp_adulto,si
+Cali,21,Médica Hombres,hosp_adulto,si
+Cali,22,Médica Mujeres,hosp_adulto,si
+Cali,23,Cirugía Hombres,hosp_adulto,si
+Cali,24,Cirugía Mujeres,hosp_adulto,si
+Cali,25,Sala de Neurocirugía,hosp_adulto,si
+Cali,26,Sala de Ortopedia,hosp_adulto,si
+Cali,27,Unidad de Salud Mental,hosp_adulto,si
+Cali,28,UCE,hosp_adulto,si
+Cali,29,Unidad de Quemados,hosp_adulto,si
+Cali,30,Trasplantes hospitalizacion,hosp_adulto,si
+Cali,31,Puerperio,hosp_adulto,si
+Cali,32,ARO (Alto Riesgo Obstétrico),hosp_adulto,si
+Cali,33,Hematoncologia Adulto,hosp_adulto,si
+Cali,34,Admision y Sala de Partos,,si
+Cali,35,Medicina Interna Urgencias,,si
+Cali,36,Unidad de Trauma / Reanimación,,si
+Cali,37,Sala de Filtro / consultorios,,si
+Cali,38,SOAT,,si
+Cali,39,Cirugía Observación - Sala Humana,,si
+Cali,40,Sala de operaciones,,si
+Cartago,1,UCI CARTAGO,uci_adulto|uci_todas,si
+Cartago,2,Hospitalizacion pediatrica CARTAGO,huv,si
+Cartago,3,Hospitalizacion 1 CARTAGO,hosp_adulto|huv,si
+Cartago,4,Hospitalizacion 2 CARTAGO,hosp_adulto|huv,si
+Cartago,5,Hospitalizacion 3 CARTAGO,hosp_adulto|huv,si
+Cartago,6,Hospitalizacion GO CARTAGO,hosp_adulto|huv,si
+Cartago,7,UCIN CARTAGO,ucin,si
+Cartago,8,Consultorios Urgencias CARTAGO,urgencias|huv,si
+Cartago,9,Criticos Urgencias CARTAGO,urgencias|huv,si
+Cartago,10,Observacion Hombres CARTAGO,urgencias|huv,si
+Cartago,11,Observacion Mujeres CARTAGO,urgencias|huv,si
+Cartago,12,Observacion pediatria CARTAGO,urgencias|huv,si
+Cartago,13,Sala de Partos CARTAGO,huv,si
+Cartago,14,Sala de operaciones CARTAGO,huv,si
+Cartago,15,Admisión Partos,urgencias|huv,no

@@ -144,7 +144,11 @@
                     Registros por servicio
                 @endif
             </span>
-            <h3>{{ $ctxServicio ?? 'Servicios' }}</h3>
+            <h3>{{ $ctxServicio ?? 'Servicios' }}
+                @if($ctxServicio && ($gCtx = ($gruposServicio[$ctxServicio] ?? null))?->nombre)
+                    <span class="r-grupo-chip" style="{{ $gCtx->estiloBloque() }}vertical-align:middle;">{{ $gCtx->nombre }}</span>
+                @endif
+            </h3>
         </div>
 
         {{-- Paciente abierto. Lo rellena el JS al desplegar su tarjeta, para no
@@ -216,6 +220,17 @@
         </div>
     @endif
 
+    {{-- Leyenda de grupos: el color de cada tarjeta dice a qué grupo pertenece.
+         Un grupo sin nombre (servicios que solo comparten color) muestra sus servicios. --}}
+    @if(!$servicioSeleccionado && ($gruposLeyenda ?? collect())->isNotEmpty() && count($serviciosPaginados))
+        <div class="r-grupos-leyenda" aria-label="Grupos de servicios">
+            @foreach($gruposLeyenda as $g)
+                <span class="r-grupo-chip" style="{{ $g->estiloBloque() }}" title="{{ $g->etiqueta(null) }}">{{ $g->etiqueta() }}</span>
+            @endforeach
+            <span class="r-grupo-chip">Sin grupo</span>
+        </div>
+    @endif
+
     {{-- GRID PRINCIPAL --}}
     <div class="row {{ $servicioSeleccionado ? 'justify-content-center' : '' }}">
         @if(!$servicioSeleccionado)
@@ -228,16 +243,24 @@
                     // Conteo directo de pacientes por servicio (correcto y eficiente).
                     $totalPacientes = $pacientesCountPorServicio[$servicioNombre] ?? 0;
                     $totalProaServicio = $proaCountPorServicio[$servicioNombre] ?? 0;
+                    $grupoTile = $gruposServicio[$servicioNombre] ?? null;
                 @endphp
 
                 <div class="col-servicio mb-3">
                     <a href="{{ route('registros.index', ['servicio' => $servicioNombre]) }}"
-                       class="service-tile" title="{{ $servicioNombre }}">
-                        <div class="service-tile-top">
-                            <span class="service-tile-ico"><i class="fas fa-hospital-alt"></i></span>
-                            <i class="fas fa-chevron-right service-tile-arrow"></i>
+                       class="service-tile"
+                       @if($grupoTile) style="{{ $grupoTile->estiloBloque() }}" @endif
+                       title="{{ $servicioNombre }}{{ $grupoTile?->nombre ? ' · ' . $grupoTile->nombre : '' }}">
+                        <div class="service-tile-cab">
+                            <div class="service-tile-top">
+                                <span class="service-tile-ico"><i class="fas fa-hospital-alt"></i></span>
+                                <i class="fas fa-chevron-right service-tile-arrow"></i>
+                            </div>
+                            @if($grupoTile?->nombre)
+                                <span class="service-tile-grupo">{{ $grupoTile->nombre }}</span>
+                            @endif
+                            <h6 class="service-tile-name">{{ Str::limit($servicioNombre, 42) }}</h6>
                         </div>
-                        <h6 class="service-tile-name">{{ Str::limit($servicioNombre, 42) }}</h6>
                         <div class="service-tile-stats">
                             <span class="service-tile-pac">
                                 <i class="fas fa-users mr-1"></i>{{ $totalPacientes }} paciente(s)
@@ -351,6 +374,9 @@
                                         return $n === '' ? '__SIN_MICROORGANISMO__' : mb_strtoupper($n, 'UTF-8');
                                     });
                                     $totalMicro        = $gruposMicro->count();
+                                    // Hay a quién copiarle los datos del paciente: otro bloque aquí, u
+                                    // otro microorganismo suyo en otro servicio o fuera del filtro.
+                                    $tieneOtrosMicro   = max($totalMicro, (int) ($microsPorPaciente[$paciente?->id] ?? 1)) > 1;
                                     $microSinRegistrar = $gruposMicro->filter(
                                         fn ($g) => ! collect($g)->every(fn ($r) => (bool) $r->registrado)
                                     )->count();
@@ -532,7 +558,15 @@
                                                         $microKey = $epiKey . '-m' . md5($microNombre);
                                                         // Registro representativo del grupo: sobre él se guardan los
                                                         // datos complementarios (que son iguales para todo el grupo).
-                                                        $reg = $grupoMicro->first();
+                                                        // Se muestra lo diligenciado en cualquiera de sus muestras, no
+                                                        // solo lo de la primera: si esta llegó vacía, al guardar se
+                                                        // borraría lo de las demás. Es una copia; aquí no se guarda nada.
+                                                        $reg = (clone $grupoMicro->first())->forceFill(
+                                                            \App\Models\CasoMicroorganismo::consolidar($grupoMicro)
+                                                        );
+                                                        $diferenciasCaso = \App\Models\CasoMicroorganismo::diferencias($grupoMicro);
+                                                        // Aviso informativo si el microorganismo está marcado como tóxico.
+                                                        $toxico = $grupoMicro->map(fn ($r) => \App\Models\Microorganismo::avisoToxico($r->microorganismo))->filter()->first();
                                                     @endphp
                                                     <div class="card mb-2 border-secondary micro-card">
                                                         <div class="card-header bg-secondary text-white"
@@ -545,6 +579,11 @@
                                                                 <div class="d-flex align-items-center flex-wrap">
                                                                     <i class="fas fa-vial mr-2"></i>
                                                                     <strong>{{ $reg->microorganismo ?: 'Sin microorganismo' }}</strong>
+                                                                    @if($toxico)
+                                                                        <span class="r-chip r-chip--toxico ml-2" title="{{ $toxico['aviso'] }}">
+                                                                            <i class="fas fa-biohazard mr-1"></i>Tóxico
+                                                                        </span>
+                                                                    @endif
                                                                     <span class="r-chip r-chip--blanco ml-2" title="Registros de este microorganismo">
                                                                         <b>{{ $grupoMicro->count() }}</b>&nbsp;{{ $grupoMicro->count() == 1 ? 'registro' : 'registros' }}
                                                                     </span>
@@ -558,6 +597,25 @@
                                                         </div>
                                                         <div id="{{ $microKey }}" class="collapse {{ $loop->first ? 'show' : '' }}">
                                                             <div class="card-body bg-white p-3">
+                                                                <div class="r-aviso r-aviso--adv js-aviso-toxico" role="status" @if(! $toxico) style="display:none;" @endif>
+                                                                    <i class="fas fa-biohazard"></i>
+                                                                    <span>
+                                                                        <b>Microorganismo tóxico: <span class="js-toxico-nombre">{{ $toxico['nombre'] ?? '' }}</span></b>
+                                                                        <span class="js-toxico-texto">{{ $toxico['aviso'] ?? '' }}</span>
+                                                                    </span>
+                                                                </div>
+                                                                @if($diferenciasCaso)
+                                                                    <div class="r-aviso r-aviso--adv js-aviso-diferencias" role="status">
+                                                                        <i class="fas fa-not-equal"></i>
+                                                                        <span>
+                                                                            <b>Las muestras de este caso tienen datos distintos</b>
+                                                                            Al guardar, todas quedan con lo que diga el formulario. Revisa antes:
+                                                                            @foreach($diferenciasCaso as $campoDif => $valoresDif)
+                                                                                <br>{{ $campoDif }}: {{ implode(' / ', array_map(fn ($v) => \Illuminate\Support\Str::limit($v, 60), $valoresDif)) }}
+                                                                            @endforeach
+                                                                        </span>
+                                                                    </div>
+                                                                @endif
                                                                 <form class="microorganismo-info-form" data-paciente="{{ $paciente?->identificador_unico }}">
                                                                     @csrf
                                                                     <input type="hidden" name="id" value="{{ $reg->id }}">
@@ -566,6 +624,15 @@
                                                                         <div class="alert alert-warning py-1 px-2 mb-2" style="font-size:0.8rem;">
                                                                             <i class="fas fa-lock mr-1"></i> Este formulario ya fue registrado. No tienes permiso para modificarlo.
                                                                         </div>
+                                                                        {{-- Bloqueado para cambiarlo, pero sus datos del paciente sí
+                                                                             se pueden llevar a los que faltan. Va fuera del fieldset
+                                                                             porque adentro quedaría deshabilitado. --}}
+                                                                        @if($tieneOtrosMicro)
+                                                                            <button type="button" class="r-btn-copiar js-copiar-paciente mb-2">
+                                                                                <i class="fas fa-copy"></i> Copiar los datos del paciente a los otros microorganismos
+                                                                            </button>
+                                                                            <div class="js-aviso-copia"></div>
+                                                                        @endif
                                                                     @endif
                                                                     <fieldset @disabled($bloqueadoInfo)>
 
@@ -689,7 +756,16 @@
                                                             <span class="r-sec-num">2</span>
                                                             <h4>Datos del paciente</h4>
                                                             <span class="r-sec-nota">iguales para todos los microorganismos de este paciente</span>
+                                                            @if($tieneOtrosMicro && ! $bloqueadoInfo)
+                                                                <button type="button" class="r-btn-copiar js-copiar-paciente"
+                                                                        title="Llena estos mismos datos en los demás microorganismos del paciente y los guarda">
+                                                                    <i class="fas fa-copy"></i> Copiar a los otros microorganismos
+                                                                </button>
+                                                            @endif
                                                         </div>
+                                                        @if($tieneOtrosMicro && ! $bloqueadoInfo)
+                                                            <div class="js-aviso-copia"></div>
+                                                        @endif
                                                         <div class="r-sec-cuerpo">
                                                         {{-- Fila 1: Datos constantes del paciente (se replican en todos los microorganismos) --}}
                                                         <div class="row mb-2">
@@ -1028,7 +1104,24 @@
                                                         <div class="row mb-3">
                                                             <div class="col-md-12">
                                                                 <label class="proa-label">Comentarios</label>
-                                                                <textarea name="comentarios" class="form-control form-control-sm" rows="2" placeholder="Comentarios adicionales...">{{ $reg->comentarios ?? '' }}</textarea>
+                                                                {{-- Campo cerrado: se elige una plantilla del catálogo
+                                                                     (Plantillas de observaciones). Mientras el catálogo
+                                                                     esté vacío sigue siendo texto libre. Un comentario
+                                                                     anterior que no sea plantilla se conserva como opción. --}}
+                                                                @php $comentarioActual = trim((string) ($reg->comentarios ?? '')); @endphp
+                                                                @if($catalogos['plantillasObservaciones']->isEmpty())
+                                                                    <textarea name="comentarios" class="form-control form-control-sm" rows="2" placeholder="Comentarios adicionales...">{{ $reg->comentarios ?? '' }}</textarea>
+                                                                @else
+                                                                    <select name="comentarios" class="form-control form-control-sm">
+                                                                        <option value="">— Seleccionar plantilla —</option>
+                                                                        @if($comentarioActual !== '' && ! $catalogos['plantillasObservaciones']->contains($comentarioActual))
+                                                                            <option value="{{ $comentarioActual }}" selected>Comentario anterior: {{ \Illuminate\Support\Str::limit($comentarioActual, 90) }}</option>
+                                                                        @endif
+                                                                        @foreach($catalogos['plantillasObservaciones'] as $plantilla)
+                                                                            <option value="{{ $plantilla }}" @selected($plantilla === $comentarioActual)>{{ \Illuminate\Support\Str::limit($plantilla, 140) }}</option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                @endif
                                                             </div>
                                                         </div>
                                                         </div>
@@ -1608,7 +1701,7 @@
                                                                     </div>
                                                                     <div class="col-md-2">
                                                                         <label class="proa-label">MICROORGANISMO</label>
-                                                                        <select class="form-control form-control-sm" name="id_microorganismo">
+                                                                        <select class="form-control form-control-sm js-micro-select" name="id_microorganismo">
                                                                             <option value="">— Seleccionar —</option>
                                                                             @foreach($catalogos['microorganismos'] as $item)
                                                                                 <option value="{{ $item->id }}" {{ ($interv?->id_microorganismo ?? '') == $item->id ? 'selected' : '' }}>
@@ -1616,6 +1709,10 @@
                                                                                 </option>
                                                                             @endforeach
                                                                         </select>
+                                                                        <div class="r-aviso-mini js-aviso-toxico" role="status" style="display:none;">
+                                                                            <i class="fas fa-biohazard"></i>
+                                                                            <span><b class="js-toxico-nombre"></b>: <span class="js-toxico-texto"></span></span>
+                                                                        </div>
                                                                     </div>
                                                                     <div class="col-md-2">
                                                                         <label class="proa-label">PERFIL</label>
@@ -2058,23 +2155,52 @@
         @media (min-width: 768px)  { .col-servicio { flex: 0 0 33.3333%; max-width: 33.3333%; } }  /* md: 3 */
         @media (min-width: 1200px) { .col-servicio { flex: 0 0 25%;      max-width: 25%; } }        /* ancho: 4 */
 
-        /* ── Tiles de servicio: cards cuadradas, grid limpio y moderno ── */
+        /* ── Tiles de servicio: el mismo marco de las tarjetas de paciente (borde
+              fino gris, franja de color a la izquierda de la cabecera y pie
+              separado por una línea punteada), con el color de su grupo. Los
+              valores vienen de ServicioGrupo::estiloBloque(); estos son los del
+              servicio sin grupo (azul institucional, fondo al 7 %). ── */
+        .service-tile, .r-grupo-chip {
+            --tile-bg: #2a377e;
+            --tile-borde: #2a377e;
+            --tile-suave: #2a377e13;
+            --tile-fg: #ffffff;
+        }
         .service-tile {
             display: flex;
             flex-direction: column;
             height: 100%;
             min-height: 162px;
-            background: #2a377e;              /* azul institucional plano */
-            color: #ffffff;
+            background: #ffffff;
+            color: #262b34;
+            border: 1px solid #e7e9f2;
             border-radius: 16px;
-            padding: 16px 16px 14px;
-            transition: transform 0.16s ease, background-color 0.16s ease;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
         }
-        .service-tile:hover {
-            background: #212a63;
-            color: #ffffff;
-            transform: translateY(-3px);
+        .service-tile-cab {
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            padding: 14px 15px 12px 12px;
+            border-left: 4px solid var(--tile-borde);
+            border-radius: 15px 15px 0 0;
+            background: linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
+        }
+        /* Al pasar o enfocar se marca plano, sin sombra ni movimiento: contorno de
+           2px del color del grupo (borde + anillo sin difuminar, no mueve nada) y
+           el fondo un poco más intenso. */
+        .service-tile:hover,
+        .service-tile:focus-visible {
+            color: #262b34;
+            border-color: var(--tile-borde);
+            box-shadow: 0 0 0 1px var(--tile-borde);
             text-decoration: none;
+            outline: 0;
+        }
+        .service-tile:hover .service-tile-cab,
+        .service-tile:focus-visible .service-tile-cab {
+            background: linear-gradient(var(--tile-suave), var(--tile-suave)),
+                        linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
         }
         .service-tile-top {
             display: flex;
@@ -2085,22 +2211,22 @@
         .service-tile-ico {
             width: 40px; height: 40px;
             border-radius: 11px;
-            background: rgba(255, 255, 255, 0.14);
+            background: var(--tile-bg);
             display: inline-flex;
             align-items: center;
             justify-content: center;
             font-size: 1.05rem;
-            color: #ffffff;
+            color: var(--tile-fg);
         }
         .service-tile-arrow {
-            color: rgba(255, 255, 255, 0.55);
+            color: #6b7280;
             font-size: 0.85rem;
         }
         .service-tile-name {
             font-size: 0.92rem;
             font-weight: 700;
             line-height: 1.3;
-            color: #ffffff;
+            color: #262b34;
             margin: 0 0 auto;                /* empuja las stats al fondo */
             display: -webkit-box;
             -webkit-line-clamp: 2;           /* máx. 2 líneas */
@@ -2112,12 +2238,48 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 6px;
-            margin-top: 12px;
+            padding: 8px 15px 10px 16px;
+            border-top: 1px dashed var(--r-borde);
+            border-radius: 0 0 15px 15px;
+            background: var(--r-surface-2);
         }
         .service-tile-pac {
             font-size: 0.76rem;
-            color: rgba(255, 255, 255, 0.82);
+            color: #464e5e;
             white-space: nowrap;
+        }
+        .service-tile-grupo {
+            align-self: flex-start;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+            margin-bottom: 4px;
+            color: #464e5e;
+        }
+        .r-grupos-leyenda {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 0 14px;
+        }
+        .r-grupo-chip {
+            display: inline-block;
+            padding: 3px 11px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: var(--tile-fg);
+            border: 1px solid rgba(0, 0, 0, 0.08);
+            background: var(--tile-bg);
+        }
+        /* Microorganismo tóxico */
+        .r-chip--toxico { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; font-weight: 700; }
+        .r-aviso-mini {
+            display: flex; gap: 6px; align-items: flex-start;
+            margin-top: 4px; padding: 4px 8px; border-radius: 6px;
+            background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
+            font-size: 0.74rem; line-height: 1.3;
         }
         .service-tile-proa {
             font-size: 0.72rem;
@@ -2441,8 +2603,29 @@
 @stop
 
 @section('js')
+    @include('partials.aviso-toxico')
     <script>
         $(document).ready(function () {
+            // ── Microorganismo tóxico: aviso informativo al cambiarlo ──────────
+            // En la muestra (texto del laboratorio) el aviso es el del bloque del
+            // caso; en PROA (lista del catálogo) va debajo de la lista.
+            $(document).on('input change', '.microorganismo-info-form input[name$="[microorganismo]"]', function () {
+                var $body = $(this).closest('.card-body');
+                var nombres = $body.find('input[name$="[microorganismo]"]').map(function () { return this.value; }).get();
+                var primero = nombres.find(function (n) { return window.avisoToxico(n); }) || '';
+                window.pintarAvisoToxico($body.children('.js-aviso-toxico')[0], primero);
+            });
+            $(document).on('change', '.js-micro-select', function () {
+                var nombre = this.value ? $(this).find('option:selected').text() : '';
+                window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], nombre);
+            });
+            window.avisosToxicosProa = function () {
+                $('.js-micro-select').each(function () {
+                    if (this.value) { window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], $(this).find('option:selected').text()); }
+                });
+            };
+            window.avisosToxicosProa();
+
             // Rotar ícono de flecha al abrir/cerrar
             $('.collapse').on('show.bs.collapse', function () {
                 var header = $('[data-target="#' + $(this).attr('id') + '"]');
@@ -2618,9 +2801,10 @@
             // dice:" y el SQLSTATE crudo) y a la ventana morada de SweetAlert.
             var ICONO_AVISO = { ok: 'fa-check-circle', adv: 'fa-exclamation-circle', err: 'fa-times-circle' };
             function mostrarAviso($ambito, tipo, titulo, texto) {
-                var $cont = $ambito.find('.js-aviso').first();
+                // Se le puede pasar el contenedor mismo cuando el aviso va en otro sitio.
+                var $cont = $ambito.is('.js-aviso-copia') ? $ambito : $ambito.find('.js-aviso').first();
                 if (!$cont.length) { return; }
-                $cont.html(
+                var $aviso = $(
                     '<div class="r-aviso r-aviso--' + tipo + '">' +
                         '<i class="fas ' + ICONO_AVISO[tipo] + '"></i>' +
                         '<span><b>' + titulo + '</b>' + (texto || '') + '</span>' +
@@ -2629,12 +2813,14 @@
                         '</button>' +
                     '</div>'
                 );
+                $cont.empty().append($aviso);
                 if (tipo === 'ok') {
-                    setTimeout(function () { $cont.empty(); }, 5000);
+                    // Solo este: si entretanto salió otro aviso, ese se queda.
+                    setTimeout(function () { $aviso.remove(); }, 5000);
                 }
             }
             $(document).on('click', '.js-aviso-cerrar', function () {
-                $(this).closest('.js-aviso').empty();
+                $(this).closest('.js-aviso, .js-aviso-copia').empty();
             });
 
             // ── Estados del botón de guardar ────────────────────────────────────
@@ -2850,6 +3036,12 @@
                 return $depto.find('option:selected').attr('data-cod') || '';
             }
 
+            // La lista del DANE puede tardar varios segundos. Si entretanto se eligió
+            // otro departamento, esa respuesta ya no sirve y pisaría lo que hay.
+            function codDeSuDepto($mpio) {
+                return codSeleccionado($mpio.closest('.procedencia-box').find('select.dane-depto'));
+            }
+
             // Llenar departamentos y, si hay valor guardado, sus municipios.
             // Se puede re-ejecutar tras un intercambio de contenido por AJAX.
             function inicializarDane() {
@@ -2861,9 +3053,9 @@
                         var cod = codSeleccionado($d);
                         if (!cod) { return; }
                         var $m = mpioDe($d);
-                        var guardado = $m.attr('data-selected') || '';
                         getMpios(cod).then(function (mpios) {
-                            llenarMpios($m, mpios, guardado);
+                            if (codDeSuDepto($m) !== cod) { return; }
+                            llenarMpios($m, mpios, $m.attr('data-selected') || '');
                         }).catch(function (e) { console.warn('DANE municipios:', e); });
                     });
                 }).catch(function (e) {
@@ -2880,7 +3072,9 @@
                 var cod = codSeleccionado($src);
                 var $scope = $src.closest('.patient-card');
 
-                $scope.find('select.dane-depto').val(valor);
+                // Select2 muestra una copia del valor: sin avisarle, en los bloques ya
+                // abiertos parecía que la procedencia no se había copiado.
+                avisarSelect2($scope.find('select.dane-depto').val(valor));
 
                 var $mpios = $scope.find('select.dane-mpio');
                 if (!cod) {
@@ -2888,14 +3082,166 @@
                     return;
                 }
                 getMpios(cod).then(function (mpios) {
-                    $mpios.each(function () { llenarMpios($(this), mpios, ''); });
+                    $mpios.each(function () {
+                        if (codDeSuDepto($(this)) === cod) { llenarMpios($(this), mpios, ''); }
+                    });
                 }).catch(function (e) { console.warn('DANE municipios:', e); });
             });
 
             // Al cambiar el municipio: replicarlo en los demás bloques del paciente.
             $(document).on('change', 'select.dane-mpio', function () {
                 var $src = $(this);
-                $src.closest('.patient-card').find('select.dane-mpio').val($src.val());
+                avisarSelect2($src.closest('.patient-card').find('select.dane-mpio').val($src.val()));
+            });
+
+            // ============================================================
+            // COPIAR LOS DATOS DEL PACIENTE A SUS OTROS MICROORGANISMOS
+            // Lo que se escribe aquí ya se replica solo, pero únicamente al
+            // cambiar un campo: lo que llegó lleno en el archivo se quedaba en un
+            // microorganismo. El botón lo lleva a los demás y lo guarda.
+            // ============================================================
+            var CAMPOS_PACIENTE = ['pais_origen', 'departamento', 'municipio', 'tipo_id',
+                                   'diagnostico_ingreso', 'asegurador', 'peso', 'fecha_ingreso_hosp'];
+
+            function textoSeguro(t) { return $('<i>').text(t === null || t === undefined ? '' : t).html(); }
+            function nombrar(lista) {
+                var n = lista.slice(0, 4).map(textoSeguro);
+                if (lista.length > 4) { return n.join(', ') + ' y ' + (lista.length - 4) + ' más'; }
+                return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1] : n.join('');
+            }
+            function idsDeMuestras($form) {
+                return $form.find('.registro-check').map(function () { return this.value; }).get();
+            }
+            function elegirOpcion($sel, valor) {
+                var existe = $sel.find('option').filter(function () { return this.value === valor; }).length;
+                if (!existe) { $sel.append($('<option>').val(valor).text(valor)); }
+                avisarSelect2($sel.val(valor));
+            }
+
+            // Deja los datos del paciente de ese microorganismo exactamente como quedaron
+            // guardados, también los vacíos. Lo que se escribe en un bloque se replica en
+            // los demás sin guardarse; si aquí quedara algo de eso mezclado con lo suyo,
+            // al guardarlo pasaría a todos como si el usuario lo hubiera elegido.
+            function ponerDatosPaciente($form, filas) {
+                var guardado = idsDeMuestras($form).map(function (id) { return filas[id]; }).filter(Boolean)[0];
+                if (!guardado) { return; }
+
+                CAMPOS_PACIENTE.forEach(function (campo) {
+                    var $campo = $form.find('[name="' + campo + '"]');
+                    var valor = guardado[campo] === null ? '' : guardado[campo];
+                    if ($campo.is('select')) { elegirOpcion($campo, valor); }
+                    else { $campo.val(valor); }
+                });
+
+                // Si la lista del DANE todavía no ha llegado, al llegar elige data-selected.
+                var $depto = $form.find('select.dane-depto').attr('data-selected', guardado.departamento || '');
+                var $mpio  = $form.find('select.dane-mpio').attr('data-selected', guardado.municipio || '');
+                var cod = codSeleccionado($depto);
+                if (cod) {
+                    getMpios(cod).then(function (mpios) {
+                        if (codDeSuDepto($mpio) !== cod) { return; }
+                        var elegido = $mpio.val() || '';
+                        llenarMpios($mpio, mpios, elegido);
+                        elegirOpcion($mpio, elegido);
+                    }).catch(function (e) { console.warn('DANE municipios:', e); });
+                }
+                // Recalcula los días de estancia con la fecha de ingreso copiada.
+                $form.find('.fecha-dx-infeccion').trigger('change');
+            }
+
+            function preguntarQueCopiar($aviso, conflictos) {
+                var MAX = 8;
+                var lineas = conflictos.slice(0, MAX).map(function (c) {
+                    return '<li><strong>' + textoSeguro(c.microorganismo) + '</strong>' +
+                           (c.servicio ? ' (en ' + textoSeguro(c.servicio) + ')' : '') + ' · ' + textoSeguro(c.campo) + ': tiene «' +
+                           textoSeguro(c.tiene) + '» y ' +
+                           (c.nuevo === null ? 'quedaría vacío' : 'pasaría a «' + textoSeguro(c.nuevo) + '»') + '</li>';
+                });
+                if (conflictos.length > MAX) { lineas.push('<li>y ' + (conflictos.length - MAX) + ' más</li>'); }
+
+                mostrarAviso($aviso, 'adv', 'Otros microorganismos ya tienen datos distintos',
+                    'Puede ser otra hospitalización. Todavía no se ha copiado nada.' +
+                    '<ul class="r-copia-lista">' + lineas.join('') + '</ul>' +
+                    '<span class="r-copia-acciones">' +
+                        '<button type="button" class="r-btn js-copiar-paciente" data-modo="vacios">Llenar solo los vacíos</button>' +
+                        '<button type="button" class="r-btn-copiar js-copiar-paciente" data-modo="reemplazar">Reemplazar los distintos</button>' +
+                    '</span>');
+            }
+
+            $(document).on('click', '.js-copiar-paciente', function () {
+                var $form  = $(this).closest('.microorganismo-info-form');
+                var $aviso = $form.find('.js-aviso-copia').first();
+                var modo   = $(this).data('modo') || '';
+                var $btn   = $form.find('.js-copiar-paciente').not('[data-modo]');
+
+                var envio = {
+                    id: $form.find('[name="id"]').val(),
+                    registros: idsDeMuestras($form),
+                    visibles: idsDeMuestras($form.closest('.patient-card')),
+                    modo: modo,
+                    datos: {}
+                };
+                CAMPOS_PACIENTE.forEach(function (campo) {
+                    envio.datos[campo] = $form.find('[name="' + campo + '"]').val() || '';
+                });
+                // Se responde a lo que decía la pregunta. Si después cambiaron un dato,
+                // se vuelve a preguntar con la lista al día.
+                var resumen = JSON.stringify(envio.datos);
+                if (modo && $aviso.data('preguntado') !== resumen) { envio.modo = modo = ''; }
+
+                var reposo = $btn.html();
+                $form.find('.js-copiar-paciente').prop('disabled', true);
+                $btn.html('<i class="fas fa-spinner fa-spin"></i> Copiando…');
+
+                $.ajax({
+                    url: '{{ route("epidemiologia.paciente.copiar") }}',
+                    method: 'POST',
+                    data: envio,
+                    headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') || $form.find('[name="_token"]').val() }
+                }).done(function (resp) {
+                    if (resp.decidir) {
+                        preguntarQueCopiar($aviso, resp.conflictos);
+                        $aviso.data('preguntado', resumen);
+                        return;
+                    }
+
+                    $form.closest('.patient-card').find('.microorganismo-info-form').not($form).each(function () {
+                        ponerDatosPaciente($(this), resp.filas);
+                    });
+
+                    var bloqueados = resp.bloqueados.length
+                        ? ' No se cambió lo que ya estaba registrado en ' + nombrar(resp.bloqueados) + ': no tienes permiso para modificarlo.'
+                        : '';
+                    var notas = bloqueados;
+                    if (resp.uso_guardado) {
+                        notas += ' Se tomó lo que está guardado en este microorganismo: ya se registró y no tienes permiso para cambiarlo.';
+                    }
+                    if (resp.sin_departamento) {
+                        notas += ' El municipio no se copió porque le falta el departamento.';
+                    }
+                    // Lo que hay que leer no se cierra solo.
+                    var tipo = notas ? 'adv' : 'ok';
+                    if (resp.copiados.length) {
+                        mostrarAviso($aviso, tipo, 'Datos del paciente copiados',
+                            'Quedaron guardados en ' + nombrar(resp.copiados) + '.' + notas);
+                    } else {
+                        mostrarAviso($aviso, tipo, 'No se copió nada', (modo === 'vacios'
+                            ? 'No había datos para llenar en los otros microorganismos. Lo distinto se dejó como estaba.'
+                            : 'No había datos nuevos para los otros microorganismos.') + notas);
+                    }
+                }).fail(function (xhr) {
+                    var r = xhr.responseJSON || {};
+                    if (xhr.status === 422) {
+                        var primero = r.errors ? r.errors[Object.keys(r.errors)[0]][0] : r.message;
+                        mostrarAviso($aviso, 'adv', 'No se copió nada', textoSeguro(primero));
+                    } else {
+                        mostrarAviso($aviso, 'err', 'No se pudieron copiar los datos',
+                            'Vuelve a intentarlo. Si sigue fallando, recarga la página o avisa a sistemas.');
+                    }
+                }).always(function () {
+                    $form.find('.js-copiar-paciente').prop('disabled', false);
+                    $btn.html(reposo);
+                });
             });
 
             // Recalcular clasificación en texto y días entre qx e infección en cambio de campos
@@ -3130,6 +3476,7 @@
             // por AJAX intercambiando solo el contenedor de resultados.
             // ============================================================
             function reinitDinamico() {
+                window.avisosToxicosProa();
                 inicializarDane();
                 actualizarContadoresTratamiento();
                 setTimeout(dispararCalculos, 200);
