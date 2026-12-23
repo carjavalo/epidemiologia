@@ -372,12 +372,20 @@ class EpidemiologiaController extends Controller
         // paciente para mantenerlos consistentes con un solo "Registrar".
         // Un dato vacío que aquí nunca tuvo valor no se copia: borraría el que ya
         // estaba en los otros microorganismos.
+        // Uno que no se cambió solo llena los vacíos: si otro microorganismo tiene
+        // un dato distinto (otra hospitalización), guardar este no se lo quita.
+        $antes = $this->datosPaciente(CasoMicroorganismo::consolidar($bloqueAntes->sortByDesc('fecha_toma_muestra')));
+        $ahora = $this->datosPaciente($validated);
+        $sinCambio = [];
         $valoresConstantes = [];
         foreach (self::CAMPOS_PACIENTE as $campos) {
             $enviados = array_values(array_filter($campos, fn ($c) => $request->has($c)));
             $conValor = array_filter($enviados, fn ($c) => ($validated[$c] ?? '') !== ''
                 || $bloqueAntes->contains(fn ($m) => trim((string) $m->{$c}) !== ''));
-            if ($conValor) {
+            $clavesEnviadas = array_flip($enviados);
+            if ($conValor && array_intersect_key($antes, $clavesEnviadas) === array_intersect_key($ahora, $clavesEnviadas)) {
+                $sinCambio += array_intersect_key($ahora, $clavesEnviadas);
+            } elseif ($conValor) {
                 foreach ($enviados as $campo) {
                     $valoresConstantes[$campo] = $validated[$campo] ?? null;
                 }
@@ -387,6 +395,11 @@ class EpidemiologiaController extends Controller
             EpidemiologiaRegistro::where('paciente_id', $registro->paciente_id)
                 ->where('id', '!=', $registro->id)
                 ->update($valoresConstantes);
+        }
+        if ($sinCambio && $registro->paciente_id) {
+            $filasPaciente = EpidemiologiaRegistro::where('paciente_id', $registro->paciente_id)->get();
+            $bloques = $this->bloquesDelPaciente($filasPaciente, array_merge(array_keys($filasMuestra), [$registro->id]));
+            $this->aplicarCopia($filasPaciente, $this->planearCopia($bloques, $sinCambio, 'vacios', true)['cambios']);
         }
 
         // Trazabilidad: registrar la actividad del usuario
@@ -495,6 +508,306 @@ class EpidemiologiaController extends Controller
             'message' => 'Muestras agrupadas correctamente.',
             'caso_id' => $caso->id,
         ]);
+    }
+
+    /**
+     * Copia los datos del paciente (sección 2) de un microorganismo a los demás
+     * del mismo paciente, estén en el servicio que estén.
+     *
+     * Llena lo que esté vacío. Si otro microorganismo ya tiene guardado un dato
+     * distinto (pasa cuando son hospitalizaciones diferentes) no escribe nada y
+     * devuelve las diferencias, para que el usuario elija el `modo`:
+     * "vacios" respeta lo que ya había, "reemplazar" lo cambia.
+     *
+     * No marca nada como registrado: a cada microorganismo le falta lo suyo.
+     */
+    public function copiarDatosPaciente(Request $request)
+    {
+        $datos = $request->validate([
+            'id'                        => 'required|integer',
+            'registros'                 => 'nullable|array',
+            'registros.*'               => 'integer',
+            'visibles'                  => 'nullable|array',
+            'visibles.*'                => 'integer',
+            'modo'                      => 'nullable|in:vacios,reemplazar',
+            'datos'                     => 'nullable|array',
+            'datos.pais_origen'         => 'nullable|string|max:255',
+            'datos.departamento'        => 'nullable|string|max:150',
+            'datos.municipio'           => 'nullable|string|max:150',
+            'datos.tipo_id'             => 'nullable|string|max:50',
+            'datos.diagnostico_ingreso' => 'nullable|string|max:500',
+            'datos.asegurador'          => 'nullable|string|max:255',
+            'datos.peso'                => 'nullable|numeric|min:0|max:999999',
+            'datos.fecha_ingreso_hosp'  => 'nullable|date',
+        ], [], [
+            'datos.peso'                => 'peso',
+            'datos.fecha_ingreso_hosp'  => 'fecha de ingreso',
+        ]);
+        $modo = $datos['modo'] ?? null;
+        $rechazar = fn (string $mensaje) => response()->json(['success' => false, 'message' => $mensaje], 422);
+
+        $principal = EpidemiologiaRegistro::findOrFail($datos['id']);
+        if (! $principal->paciente_id) {
+            return $rechazar('Este registro no tiene un paciente asociado.');
+        }
+
+        $filas = EpidemiologiaRegistro::where('paciente_id', $principal->paciente_id)->orderBy('id')->get();
+        // Las muestras del microorganismo desde el que se copia.
+        $idsOrigen = array_merge([$principal->id], array_map('intval', $datos['registros'] ?? []));
+        [$origen, $otras] = $filas->partition(fn ($f) => in_array($f->id, $idsOrigen, true));
+        if ($otras->isEmpty()) {
+            return $rechazar('Este paciente no tiene otros microorganismos.');
+        }
+
+        // Lo que este usuario no puede editar en el origen se copia como está guardado,
+        // no como llegue: todo, si el formulario está bloqueado, o el dato que tenga
+        // una de sus muestras ya registradas.
+        $puedeEditar = (bool) optional($request->user())->puedeEditarEpidemiologia();
+        $enviado = $fuente = $this->datosPaciente($datos['datos'] ?? []);
+        if (! $puedeEditar) {
+            $guardado = $this->datosPaciente(CasoMicroorganismo::consolidar($origen->sortByDesc('fecha_toma_muestra')));
+            $fijas = $origen->filter(fn ($f) => (bool) $f->edicion_bloqueada);
+            foreach (self::CAMPOS_PACIENTE as $grupo) {
+                if ($principal->edicion_bloqueada || $fijas->contains(
+                    fn ($f) => $this->combinar($grupo, $enviado, $this->datosPaciente($f->getAttributes()))['distintos'] !== []
+                )) {
+                    $fuente = array_merge($fuente, array_intersect_key($guardado, array_flip($grupo)));
+                }
+            }
+        }
+        if (! array_filter($fuente, fn ($v) => $v !== null)) {
+            return $rechazar('Todavía no hay datos del paciente para copiar. Llénalos primero en este microorganismo.');
+        }
+
+        $bloques = $this->bloquesDelPaciente($filas, $idsOrigen);
+        ['cambios' => $cambiosPorFila, 'conflictos' => $conflictos, 'bloqueadas' => $bloqueadas]
+            = $this->planearCopia($bloques, $fuente, $modo, $puedeEditar);
+
+        if ($conflictos && $modo === null) {
+            return response()->json(['success' => false, 'decidir' => true, 'conflictos' => array_values($conflictos)]);
+        }
+
+        $nombres = fn ($lista) => $lista->map(fn ($f) => $f->microorganismo ?: 'Sin microorganismo')->unique()->values()->all();
+        $copiadas = $otras->whereIn('id', array_keys($cambiosPorFila));
+
+        // Si a los demás no les cambia nada no se escribe tampoco en el de origen:
+        // la pantalla dice que no se copió, y ese se guarda con su propio botón.
+        if ($copiadas->isNotEmpty()) {
+            $this->aplicarCopia($filas, $cambiosPorFila);
+            Actividad::registrar([
+                'tipo'             => 'epidemiologia',
+                'accion'           => 'copiar',
+                'descripcion'      => \Illuminate\Support\Str::limit('Copió los datos del paciente'
+                                      . ($principal->microorganismo ? ' de ' . $principal->microorganismo : '')
+                                      . ($modo === 'reemplazar' ? ', reemplazando los distintos,' : '')
+                                      . ' a: ' . implode(', ', $nombres($copiadas)), 480),
+                'referencia_tabla' => 'seguimiento_microbiologico',
+                'referencia_id'    => $principal->id,
+                'paciente'         => $principal->nombre ?: optional($principal->paciente)->nombre,
+            ]);
+        }
+
+        // Solo las muestras que el usuario tiene delante: el filtro de mes o de
+        // servicio puede ocultar otras del mismo bloque, y un dato de esas puesto en
+        // el formulario se guardaría después como si lo hubiera escrito el usuario.
+        $visibles = array_map('intval', $datos['visibles'] ?? $filas->modelKeys());
+
+        return response()->json([
+            'success'    => true,
+            'copiados'   => $nombres($copiadas),
+            'bloqueados' => $nombres($bloqueadas),
+            // Para que el aviso no diga que se copió lo que se ve si no fue así.
+            'uso_guardado'     => $fuente !== $enviado,
+            'sin_departamento' => $fuente['municipio'] !== null && $fuente['departamento'] === null,
+            // Lo que muestra el bloque de cada muestra después de copiar, para
+            // poner la pantalla igual que la base.
+            'filas'      => $bloques->except('origen')->flatMap(function ($bloque) use ($visibles) {
+                $enPantalla = $bloque->whereIn('id', $visibles);
+                $datos = $this->datosPaciente(CasoMicroorganismo::consolidar($enPantalla->sortByDesc('fecha_toma_muestra')));
+
+                return $enPantalla->map(fn ($f) => ['id' => $f->id, 'datos' => $datos]);
+            })->pluck('datos', 'id')->all(),
+        ]);
+    }
+
+    /**
+     * Las muestras de un paciente en los mismos bloques que se ven en pantalla:
+     * por caso o, si no hay, por servicio y microorganismo. El bloque desde el que
+     * se copia va con la clave "origen".
+     */
+    private function bloquesDelPaciente($filas, array $idsOrigen)
+    {
+        // toBase: en una colección de modelos, except() busca por id y no por clave.
+        return $filas->toBase()->groupBy(fn ($f) => in_array($f->id, $idsOrigen, true)
+            ? 'origen'
+            : CasoMicroorganismo::claveBloque($f));
+    }
+
+    /**
+     * Qué se escribiría en cada muestra al llevar los datos del paciente a los demás
+     * bloques. No escribe nada.
+     *
+     * Se decide por bloque y no por muestra: si no, una muestra vacía quedaba con un
+     * dato distinto al de su compañera. Donde ya hay un dato distinto solo se cambia
+     * en modo "reemplazar"; si no, se deja como estaba y se informa en `conflictos`.
+     * Si el distinto está en una muestra que este usuario no puede editar no se
+     * pregunta: ese dato se deja igual en todo el bloque y va en `bloqueadas`.
+     *
+     * @return array{cambios: array<int, array<string, ?string>>, conflictos: array, bloqueadas: \Illuminate\Support\Collection}
+     */
+    private function planearCopia($bloques, array $fuente, ?string $modo, bool $puedeEditar): array
+    {
+        $cambios = $conflictos = [];
+        $bloqueadas = collect();
+        $servicioOrigen = $bloques->get('origen')?->first()?->ubicacion;
+        // Un municipio sin su departamento no se copia: no se sabe de cuál es y
+        // quedaría junto al que tenga otra muestra.
+        if (($fuente['departamento'] ?? null) === null) {
+            unset($fuente['municipio']);
+        }
+
+        foreach ($bloques as $clave => $bloque) {
+            $editables = $bloque->filter(fn ($f) => $puedeEditar || ! $f->edicion_bloqueada);
+            if ($editables->isEmpty()) {
+                if ($clave !== 'origen') {
+                    $bloqueadas = $bloqueadas->concat($bloque);
+                }
+                continue;
+            }
+            $actuales = $bloque->mapWithKeys(fn ($f) => [$f->id => $this->datosPaciente($f->getAttributes())]);
+
+            foreach (self::CAMPOS_PACIENTE as $grupo) {
+                $planes = $actuales->map(fn ($actual) => $this->combinar($grupo, $fuente, $actual));
+                $distintos = $planes->map(fn ($plan) => $plan['distintos'])->filter();
+                $soloPais = false;
+
+                if ($clave !== 'origen' && $distintos->keys()->diff($editables->pluck('id'))->isNotEmpty()) {
+                    $bloqueadas = $bloqueadas->concat($bloque->whereIn('id', $distintos->keys()));
+                    continue;
+                }
+
+                if ($distintos->isNotEmpty() && $clave !== 'origen' && $modo !== 'reemplazar') {
+                    foreach ($distintos as $id => $campos) {
+                        $fila = $bloque->firstWhere('id', $id);
+                        // Solo se nombra el servicio cuando no es el que está en pantalla.
+                        $servicio = $fila->ubicacion === $servicioOrigen ? null : $fila->ubicacion;
+                        foreach ($campos as $campo => $valor) {
+                            $tiene = $actuales[$id][$campo];
+                            $conflictos[implode('|', [$fila->microorganismo, $servicio, $campo, $tiene])] = [
+                                'microorganismo' => $fila->microorganismo ?: 'Sin microorganismo',
+                                'servicio'       => $servicio,
+                                'campo'          => CasoMicroorganismo::etiqueta($campo),
+                                'tiene'          => $this->datoLegible($campo, $tiene),
+                                // null: quedaría vacío.
+                                'nuevo'          => $valor === null ? null : $this->datoLegible($campo, $valor),
+                            ];
+                        }
+                    }
+                    // Que el departamento sea otro no impide llenar el país vacío.
+                    $soloPais = true;
+                    if ($distintos->contains(fn ($campos) => array_key_exists('pais_origen', $campos))) {
+                        continue;
+                    }
+                }
+
+                foreach ($editables as $fila) {
+                    $escribir = $planes[$fila->id]['cambios'];
+                    if ($soloPais) {
+                        $escribir = array_intersect_key($escribir, ['pais_origen' => true]);
+                    }
+                    if ($escribir) {
+                        $cambios[$fila->id] = ($cambios[$fila->id] ?? []) + $escribir;
+                    }
+                }
+            }
+        }
+
+        return ['cambios' => $cambios, 'conflictos' => $conflictos, 'bloqueadas' => $bloqueadas];
+    }
+
+    /**
+     * Cómo quedaría en una muestra un grupo de datos del paciente.
+     *
+     * Lo vacío en el origen no borra lo que haya, con una excepción: en un grupo
+     * cada campo depende del anterior, y al cambiar el departamento el municipio que
+     * había ya no le corresponde (igual con el país). Ese borrado cuenta como dato
+     * distinto, así que también se pregunta.
+     *
+     * @return array{cambios: array<string, ?string>, distintos: array<string, ?string>}
+     */
+    private function combinar(array $grupo, array $fuente, array $actual): array
+    {
+        $cambios = $distintos = [];
+        $cambioElAnterior = false;
+
+        foreach ($grupo as $campo) {
+            $nuevo = $fuente[$campo] ?? null;
+            $tiene = $actual[$campo];
+
+            if ($nuevo !== null && $tiene !== null && mb_strtolower($nuevo) === mb_strtolower($tiene)) {
+                $cambioElAnterior = false;
+                continue;
+            }
+            if ($nuevo === $tiene || ($nuevo === null && ! $cambioElAnterior)) {
+                continue;
+            }
+
+            $cambios[$campo] = $nuevo;
+            if ($tiene !== null) {
+                $distintos[$campo] = $nuevo;
+            }
+            // Un municipio guardado sin departamento tampoco se sabe si es del nuevo.
+            $cambioElAnterior = $cambioElAnterior || $tiene !== null || $campo === 'departamento';
+        }
+
+        return ['cambios' => $cambios, 'distintos' => $distintos];
+    }
+
+    /** Escribe lo que decidió planearCopia(). */
+    private function aplicarCopia($filas, array $cambiosPorFila): void
+    {
+        DB::transaction(function () use ($filas, $cambiosPorFila) {
+            foreach ($filas->whereIn('id', array_keys($cambiosPorFila)) as $fila) {
+                $cambios = $cambiosPorFila[$fila->id];
+                // Los días de estancia previos dependen de la fecha de ingreso.
+                if (! empty($cambios['fecha_ingreso_hosp']) && $fila->fecha_dx_infeccion) {
+                    $cambios['dias_estancia_previos_infeccion'] = (int) \Carbon\Carbon::parse($cambios['fecha_ingreso_hosp'])
+                        ->diffInDays($fila->fecha_dx_infeccion, false);
+                }
+                $fila->update($cambios);
+            }
+        });
+    }
+
+    /**
+     * Los datos del paciente en forma comparable: sin espacios sobrantes, null si
+     * están vacíos, el peso sin ceros de relleno y la fecha como AAAA-MM-DD.
+     *
+     * @return array<string, ?string>
+     */
+    private function datosPaciente(array $valores): array
+    {
+        $limpios = [];
+        foreach (array_merge(...self::CAMPOS_PACIENTE) as $campo) {
+            $valor = trim((string) ($valores[$campo] ?? ''));
+            $limpios[$campo] = $valor === '' ? null : match ($campo) {
+                'peso'               => (string) (float) $valor,
+                'fecha_ingreso_hosp' => \Carbon\Carbon::parse($valor)->format('Y-m-d'),
+                default              => $valor,
+            };
+        }
+
+        return $limpios;
+    }
+
+    /** Un dato del paciente como se le muestra al usuario. */
+    private function datoLegible(string $campo, string $valor): string
+    {
+        return match ($campo) {
+            'peso'               => str_replace('.', ',', $valor) . ' kg',
+            'fecha_ingreso_hosp' => \Carbon\Carbon::parse($valor)->format('d/m/Y'),
+            default              => \Illuminate\Support\Str::limit($valor, 70),
+        };
     }
 
     /**

@@ -109,6 +109,17 @@ class CasoMicroorganismo extends Model
         return mb_strtoupper(trim((string) $microorganismo), 'UTF-8');
     }
 
+    /**
+     * Bloque de pantalla al que pertenece una muestra dentro de su paciente: su caso
+     * o, si no tiene, el servicio y el microorganismo.
+     */
+    public static function claveBloque(EpidemiologiaRegistro $muestra): string
+    {
+        return $muestra->caso_id
+            ? 'caso-' . $muestra->caso_id
+            : $muestra->ubicacion . '|' . self::normalizar($muestra->microorganismo);
+    }
+
     public function paciente()
     {
         return $this->belongsTo(Paciente::class, 'paciente_id');
@@ -191,12 +202,17 @@ class CasoMicroorganismo extends Model
                 ->values();
 
             if ($valores->count() > 1) {
-                $etiqueta = self::ETIQUETAS[$campo] ?? ucfirst(str_replace('_', ' ', $campo));
-                $diferencias[$etiqueta] = $valores->all();
+                $diferencias[self::etiqueta($campo)] = $valores->all();
             }
         }
 
         return $diferencias;
+    }
+
+    /** Nombre en pantalla de un campo. */
+    public static function etiqueta(string $campo): string
+    {
+        return self::ETIQUETAS[$campo] ?? ucfirst(str_replace('_', ' ', $campo));
     }
 
     /**

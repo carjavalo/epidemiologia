@@ -182,6 +182,7 @@ Route::middleware('auth')->group(function () {
     Route::get('epidemiologia', [App\Http\Controllers\EpidemiologiaController::class, 'index'])->name('epidemiologia.index');
     Route::post('epidemiologia/guardar', [App\Http\Controllers\EpidemiologiaController::class, 'guardar'])->name('epidemiologia.guardar');
     Route::post('epidemiologia/casos/agrupar', [App\Http\Controllers\EpidemiologiaController::class, 'agruparCasos'])->name('epidemiologia.casos.agrupar');
+    Route::post('epidemiologia/paciente/copiar-datos', [App\Http\Controllers\EpidemiologiaController::class, 'copiarDatosPaciente'])->name('epidemiologia.paciente.copiar');
     Route::get('epidemiologia/obtener/{idProcedimiento}', [App\Http\Controllers\EpidemiologiaController::class, 'obtener'])->name('epidemiologia.obtener');
 
     // Vaciado de bases (acciones destructivas): solo administradores

@@ -374,6 +374,9 @@
                                         return $n === '' ? '__SIN_MICROORGANISMO__' : mb_strtoupper($n, 'UTF-8');
                                     });
                                     $totalMicro        = $gruposMicro->count();
+                                    // Hay a quién copiarle los datos del paciente: otro bloque aquí, u
+                                    // otro microorganismo suyo en otro servicio o fuera del filtro.
+                                    $tieneOtrosMicro   = max($totalMicro, (int) ($microsPorPaciente[$paciente?->id] ?? 1)) > 1;
                                     $microSinRegistrar = $gruposMicro->filter(
                                         fn ($g) => ! collect($g)->every(fn ($r) => (bool) $r->registrado)
                                     )->count();
@@ -621,6 +624,15 @@
                                                                         <div class="alert alert-warning py-1 px-2 mb-2" style="font-size:0.8rem;">
                                                                             <i class="fas fa-lock mr-1"></i> Este formulario ya fue registrado. No tienes permiso para modificarlo.
                                                                         </div>
+                                                                        {{-- Bloqueado para cambiarlo, pero sus datos del paciente sí
+                                                                             se pueden llevar a los que faltan. Va fuera del fieldset
+                                                                             porque adentro quedaría deshabilitado. --}}
+                                                                        @if($tieneOtrosMicro)
+                                                                            <button type="button" class="r-btn-copiar js-copiar-paciente mb-2">
+                                                                                <i class="fas fa-copy"></i> Copiar los datos del paciente a los otros microorganismos
+                                                                            </button>
+                                                                            <div class="js-aviso-copia"></div>
+                                                                        @endif
                                                                     @endif
                                                                     <fieldset @disabled($bloqueadoInfo)>
 
@@ -744,7 +756,16 @@
                                                             <span class="r-sec-num">2</span>
                                                             <h4>Datos del paciente</h4>
                                                             <span class="r-sec-nota">iguales para todos los microorganismos de este paciente</span>
+                                                            @if($tieneOtrosMicro && ! $bloqueadoInfo)
+                                                                <button type="button" class="r-btn-copiar js-copiar-paciente"
+                                                                        title="Llena estos mismos datos en los demás microorganismos del paciente y los guarda">
+                                                                    <i class="fas fa-copy"></i> Copiar a los otros microorganismos
+                                                                </button>
+                                                            @endif
                                                         </div>
+                                                        @if($tieneOtrosMicro && ! $bloqueadoInfo)
+                                                            <div class="js-aviso-copia"></div>
+                                                        @endif
                                                         <div class="r-sec-cuerpo">
                                                         {{-- Fila 1: Datos constantes del paciente (se replican en todos los microorganismos) --}}
                                                         <div class="row mb-2">
@@ -2780,9 +2801,10 @@
             // dice:" y el SQLSTATE crudo) y a la ventana morada de SweetAlert.
             var ICONO_AVISO = { ok: 'fa-check-circle', adv: 'fa-exclamation-circle', err: 'fa-times-circle' };
             function mostrarAviso($ambito, tipo, titulo, texto) {
-                var $cont = $ambito.find('.js-aviso').first();
+                // Se le puede pasar el contenedor mismo cuando el aviso va en otro sitio.
+                var $cont = $ambito.is('.js-aviso-copia') ? $ambito : $ambito.find('.js-aviso').first();
                 if (!$cont.length) { return; }
-                $cont.html(
+                var $aviso = $(
                     '<div class="r-aviso r-aviso--' + tipo + '">' +
                         '<i class="fas ' + ICONO_AVISO[tipo] + '"></i>' +
                         '<span><b>' + titulo + '</b>' + (texto || '') + '</span>' +
@@ -2791,12 +2813,14 @@
                         '</button>' +
                     '</div>'
                 );
+                $cont.empty().append($aviso);
                 if (tipo === 'ok') {
-                    setTimeout(function () { $cont.empty(); }, 5000);
+                    // Solo este: si entretanto salió otro aviso, ese se queda.
+                    setTimeout(function () { $aviso.remove(); }, 5000);
                 }
             }
             $(document).on('click', '.js-aviso-cerrar', function () {
-                $(this).closest('.js-aviso').empty();
+                $(this).closest('.js-aviso, .js-aviso-copia').empty();
             });
 
             // ── Estados del botón de guardar ────────────────────────────────────
@@ -3012,6 +3036,12 @@
                 return $depto.find('option:selected').attr('data-cod') || '';
             }
 
+            // La lista del DANE puede tardar varios segundos. Si entretanto se eligió
+            // otro departamento, esa respuesta ya no sirve y pisaría lo que hay.
+            function codDeSuDepto($mpio) {
+                return codSeleccionado($mpio.closest('.procedencia-box').find('select.dane-depto'));
+            }
+
             // Llenar departamentos y, si hay valor guardado, sus municipios.
             // Se puede re-ejecutar tras un intercambio de contenido por AJAX.
             function inicializarDane() {
@@ -3023,9 +3053,9 @@
                         var cod = codSeleccionado($d);
                         if (!cod) { return; }
                         var $m = mpioDe($d);
-                        var guardado = $m.attr('data-selected') || '';
                         getMpios(cod).then(function (mpios) {
-                            llenarMpios($m, mpios, guardado);
+                            if (codDeSuDepto($m) !== cod) { return; }
+                            llenarMpios($m, mpios, $m.attr('data-selected') || '');
                         }).catch(function (e) { console.warn('DANE municipios:', e); });
                     });
                 }).catch(function (e) {
@@ -3042,7 +3072,9 @@
                 var cod = codSeleccionado($src);
                 var $scope = $src.closest('.patient-card');
 
-                $scope.find('select.dane-depto').val(valor);
+                // Select2 muestra una copia del valor: sin avisarle, en los bloques ya
+                // abiertos parecía que la procedencia no se había copiado.
+                avisarSelect2($scope.find('select.dane-depto').val(valor));
 
                 var $mpios = $scope.find('select.dane-mpio');
                 if (!cod) {
@@ -3050,14 +3082,166 @@
                     return;
                 }
                 getMpios(cod).then(function (mpios) {
-                    $mpios.each(function () { llenarMpios($(this), mpios, ''); });
+                    $mpios.each(function () {
+                        if (codDeSuDepto($(this)) === cod) { llenarMpios($(this), mpios, ''); }
+                    });
                 }).catch(function (e) { console.warn('DANE municipios:', e); });
             });
 
             // Al cambiar el municipio: replicarlo en los demás bloques del paciente.
             $(document).on('change', 'select.dane-mpio', function () {
                 var $src = $(this);
-                $src.closest('.patient-card').find('select.dane-mpio').val($src.val());
+                avisarSelect2($src.closest('.patient-card').find('select.dane-mpio').val($src.val()));
+            });
+
+            // ============================================================
+            // COPIAR LOS DATOS DEL PACIENTE A SUS OTROS MICROORGANISMOS
+            // Lo que se escribe aquí ya se replica solo, pero únicamente al
+            // cambiar un campo: lo que llegó lleno en el archivo se quedaba en un
+            // microorganismo. El botón lo lleva a los demás y lo guarda.
+            // ============================================================
+            var CAMPOS_PACIENTE = ['pais_origen', 'departamento', 'municipio', 'tipo_id',
+                                   'diagnostico_ingreso', 'asegurador', 'peso', 'fecha_ingreso_hosp'];
+
+            function textoSeguro(t) { return $('<i>').text(t === null || t === undefined ? '' : t).html(); }
+            function nombrar(lista) {
+                var n = lista.slice(0, 4).map(textoSeguro);
+                if (lista.length > 4) { return n.join(', ') + ' y ' + (lista.length - 4) + ' más'; }
+                return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1] : n.join('');
+            }
+            function idsDeMuestras($form) {
+                return $form.find('.registro-check').map(function () { return this.value; }).get();
+            }
+            function elegirOpcion($sel, valor) {
+                var existe = $sel.find('option').filter(function () { return this.value === valor; }).length;
+                if (!existe) { $sel.append($('<option>').val(valor).text(valor)); }
+                avisarSelect2($sel.val(valor));
+            }
+
+            // Deja los datos del paciente de ese microorganismo exactamente como quedaron
+            // guardados, también los vacíos. Lo que se escribe en un bloque se replica en
+            // los demás sin guardarse; si aquí quedara algo de eso mezclado con lo suyo,
+            // al guardarlo pasaría a todos como si el usuario lo hubiera elegido.
+            function ponerDatosPaciente($form, filas) {
+                var guardado = idsDeMuestras($form).map(function (id) { return filas[id]; }).filter(Boolean)[0];
+                if (!guardado) { return; }
+
+                CAMPOS_PACIENTE.forEach(function (campo) {
+                    var $campo = $form.find('[name="' + campo + '"]');
+                    var valor = guardado[campo] === null ? '' : guardado[campo];
+                    if ($campo.is('select')) { elegirOpcion($campo, valor); }
+                    else { $campo.val(valor); }
+                });
+
+                // Si la lista del DANE todavía no ha llegado, al llegar elige data-selected.
+                var $depto = $form.find('select.dane-depto').attr('data-selected', guardado.departamento || '');
+                var $mpio  = $form.find('select.dane-mpio').attr('data-selected', guardado.municipio || '');
+                var cod = codSeleccionado($depto);
+                if (cod) {
+                    getMpios(cod).then(function (mpios) {
+                        if (codDeSuDepto($mpio) !== cod) { return; }
+                        var elegido = $mpio.val() || '';
+                        llenarMpios($mpio, mpios, elegido);
+                        elegirOpcion($mpio, elegido);
+                    }).catch(function (e) { console.warn('DANE municipios:', e); });
+                }
+                // Recalcula los días de estancia con la fecha de ingreso copiada.
+                $form.find('.fecha-dx-infeccion').trigger('change');
+            }
+
+            function preguntarQueCopiar($aviso, conflictos) {
+                var MAX = 8;
+                var lineas = conflictos.slice(0, MAX).map(function (c) {
+                    return '<li><strong>' + textoSeguro(c.microorganismo) + '</strong>' +
+                           (c.servicio ? ' (en ' + textoSeguro(c.servicio) + ')' : '') + ' · ' + textoSeguro(c.campo) + ': tiene «' +
+                           textoSeguro(c.tiene) + '» y ' +
+                           (c.nuevo === null ? 'quedaría vacío' : 'pasaría a «' + textoSeguro(c.nuevo) + '»') + '</li>';
+                });
+                if (conflictos.length > MAX) { lineas.push('<li>y ' + (conflictos.length - MAX) + ' más</li>'); }
+
+                mostrarAviso($aviso, 'adv', 'Otros microorganismos ya tienen datos distintos',
+                    'Puede ser otra hospitalización. Todavía no se ha copiado nada.' +
+                    '<ul class="r-copia-lista">' + lineas.join('') + '</ul>' +
+                    '<span class="r-copia-acciones">' +
+                        '<button type="button" class="r-btn js-copiar-paciente" data-modo="vacios">Llenar solo los vacíos</button>' +
+                        '<button type="button" class="r-btn-copiar js-copiar-paciente" data-modo="reemplazar">Reemplazar los distintos</button>' +
+                    '</span>');
+            }
+
+            $(document).on('click', '.js-copiar-paciente', function () {
+                var $form  = $(this).closest('.microorganismo-info-form');
+                var $aviso = $form.find('.js-aviso-copia').first();
+                var modo   = $(this).data('modo') || '';
+                var $btn   = $form.find('.js-copiar-paciente').not('[data-modo]');
+
+                var envio = {
+                    id: $form.find('[name="id"]').val(),
+                    registros: idsDeMuestras($form),
+                    visibles: idsDeMuestras($form.closest('.patient-card')),
+                    modo: modo,
+                    datos: {}
+                };
+                CAMPOS_PACIENTE.forEach(function (campo) {
+                    envio.datos[campo] = $form.find('[name="' + campo + '"]').val() || '';
+                });
+                // Se responde a lo que decía la pregunta. Si después cambiaron un dato,
+                // se vuelve a preguntar con la lista al día.
+                var resumen = JSON.stringify(envio.datos);
+                if (modo && $aviso.data('preguntado') !== resumen) { envio.modo = modo = ''; }
+
+                var reposo = $btn.html();
+                $form.find('.js-copiar-paciente').prop('disabled', true);
+                $btn.html('<i class="fas fa-spinner fa-spin"></i> Copiando…');
+
+                $.ajax({
+                    url: '{{ route("epidemiologia.paciente.copiar") }}',
+                    method: 'POST',
+                    data: envio,
+                    headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') || $form.find('[name="_token"]').val() }
+                }).done(function (resp) {
+                    if (resp.decidir) {
+                        preguntarQueCopiar($aviso, resp.conflictos);
+                        $aviso.data('preguntado', resumen);
+                        return;
+                    }
+
+                    $form.closest('.patient-card').find('.microorganismo-info-form').not($form).each(function () {
+                        ponerDatosPaciente($(this), resp.filas);
+                    });
+
+                    var bloqueados = resp.bloqueados.length
+                        ? ' No se cambió lo que ya estaba registrado en ' + nombrar(resp.bloqueados) + ': no tienes permiso para modificarlo.'
+                        : '';
+                    var notas = bloqueados;
+                    if (resp.uso_guardado) {
+                        notas += ' Se tomó lo que está guardado en este microorganismo: ya se registró y no tienes permiso para cambiarlo.';
+                    }
+                    if (resp.sin_departamento) {
+                        notas += ' El municipio no se copió porque le falta el departamento.';
+                    }
+                    // Lo que hay que leer no se cierra solo.
+                    var tipo = notas ? 'adv' : 'ok';
+                    if (resp.copiados.length) {
+                        mostrarAviso($aviso, tipo, 'Datos del paciente copiados',
+                            'Quedaron guardados en ' + nombrar(resp.copiados) + '.' + notas);
+                    } else {
+                        mostrarAviso($aviso, tipo, 'No se copió nada', (modo === 'vacios'
+                            ? 'No había datos para llenar en los otros microorganismos. Lo distinto se dejó como estaba.'
+                            : 'No había datos nuevos para los otros microorganismos.') + notas);
+                    }
+                }).fail(function (xhr) {
+                    var r = xhr.responseJSON || {};
+                    if (xhr.status === 422) {
+                        var primero = r.errors ? r.errors[Object.keys(r.errors)[0]][0] : r.message;
+                        mostrarAviso($aviso, 'adv', 'No se copió nada', textoSeguro(primero));
+                    } else {
+                        mostrarAviso($aviso, 'err', 'No se pudieron copiar los datos',
+                            'Vuelve a intentarlo. Si sigue fallando, recarga la página o avisa a sistemas.');
+                    }
+                }).always(function () {
+                    $form.find('.js-copiar-paciente').prop('disabled', false);
+                    $btn.html(reposo);
+                });
             });
 
             // Recalcular clasificación en texto y días entre qx e infección en cambio de campos

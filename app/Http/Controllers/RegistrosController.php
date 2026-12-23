@@ -415,7 +415,19 @@ class RegistrosController extends Controller
                 : collect(),
         ];
 
+        // Cuántos microorganismos tiene cada paciente en total, no solo en este
+        // servicio: decide si se ofrece copiarles los datos del paciente. Un caso
+        // cuenta como uno aunque sus muestras traigan nombres distintos.
+        $microsPorPaciente = $servicioSeleccionado
+            ? EpidemiologiaRegistro::whereIn('paciente_id', $seguimientos->pluck('paciente_id')->unique()->values())
+                ->get(['id', 'paciente_id', 'caso_id', 'ubicacion', 'microorganismo'])
+                ->toBase()
+                ->groupBy('paciente_id')
+                ->map(fn ($filas) => $filas->unique(fn ($f) => \App\Models\CasoMicroorganismo::claveBloque($f))->count())
+            : collect();
+
         return view('registros.index', [
+            'microsPorPaciente'     => $microsPorPaciente,
             'serviciosPaginados'    => $serviciosPaginados,
             'dataPorServicio'       => $dataPorServicio,
             'search'                => $search,
