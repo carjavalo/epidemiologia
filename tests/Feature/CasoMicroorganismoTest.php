@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Concerns\ConTablasDeProa;
 use Tests\TestCase;
 
 /**
@@ -16,6 +17,8 @@ use Tests\TestCase;
  */
 class CasoMicroorganismoTest extends TestCase
 {
+    use ConTablasDeProa;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -27,6 +30,7 @@ class CasoMicroorganismoTest extends TestCase
                 $t->unsignedBigInteger('caso_id')->nullable();
                 $t->string('nombre')->nullable();
                 $t->string('sede')->nullable();
+                $t->string('n_reporte')->nullable();
                 $t->string('ubicacion')->nullable();
                 $t->date('fecha_toma_muestra')->nullable();
                 $t->string('microorganismo')->nullable();
@@ -35,6 +39,7 @@ class CasoMicroorganismoTest extends TestCase
                     $t->string($campo)->nullable();
                 }
                 $t->boolean('registrado')->default(false);
+                $t->boolean('tiene_intervencion_proa')->default(false);
                 $t->boolean('edicion_bloqueada')->default(false);
                 $t->timestamps();
             });
@@ -56,6 +61,8 @@ class CasoMicroorganismoTest extends TestCase
                 $t->text('descripcion');
                 $t->timestamps();
             });
+            $this->crearTablasDeProa();
+            DB::table('pacientes')->insert(['id' => 7, 'identificador_unico' => '1000007', 'nombre' => 'PACIENTE PRUEBA']);
         }
 
         $this->artisan('migrate', ['--path' => [

@@ -16,7 +16,7 @@
                 @csrf
                 <div class="modal-header">
                     <h5 class="modal-title" id="modalRegistroManualLabel">
-                        <i class="fas fa-user-plus mr-1"></i> Paso 3 · Registro manual de paciente y caso
+                        <i class="fas fa-user-plus mr-1"></i> Registro manual de paciente y caso
                     </h5>
                     <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
                         <span aria-hidden="true">&times;</span>

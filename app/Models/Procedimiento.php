@@ -23,7 +23,9 @@ class Procedimiento extends Model
      */
     protected $fillable = [
         'id_procedi',
+        'paciente_id',
         'Cod_Episodio',
+        'Cod_Medicamento',
         'Cod_Sala',
         'Nom_Sala',
         'Num_Cama',
@@ -53,6 +55,8 @@ class Procedimiento extends Model
         'Dias_Antibioticos',
         'Fec_Sumistro',
         'Ho_Sumisnistro',
+        // Identifica la orden del TXT de antibióticos (ver App\Support\ArchivoProaTxt).
+        'huella',
     ];
 
     /**
@@ -112,41 +116,24 @@ class Procedimiento extends Model
      */
     public static function insertarDesdeCampos(array $campos, $idProcedi = null, ?array &$recortados = null)
     {
-        // Formato de campos según la imagen:
-        // 0: Cod_Episodio (1093707)
-        // 1: Cod_Sala (70)
-        // 2: Nom_Sala (TRANSICION CONSULTA URGENCIAS)
-        // 3: Num_Cama (vacío)
-        // 4: F_Ingreso (2023/11/20 20:00:30)
-        // 5: Cod_Eps (901126115)
-        // 6: Nom_Eps (COMPENSAR EPS SAS)
-        // 7: Hist_Clinica (2909657)
-        // 8: Tipo_Ident (CC)
-        // 9: Num_Ident (51949289)
-        // 10: Primer Nombre (LUZ MYRIAM)
-        // 11: Segundo Nombre (vacío)
-        // 12: Apellidos (SOLER RUIZ)
-        // 13: Sexo (F)
-        // 14: Fecha Nacimiento (1970/02/10)
-        // 15: CIE10 (Z321)
         // Formato real del archivo TXT (campos separados por |):
-        // 0:  Cod_Episodio     (12453)
+        // 0:  Cod_Episodio     (10001)
         // 1:  Cod_Sala         (75)
-        // 2:  Nom_Sala         (CIRUGIA PEDIATRICA ANA FRANK)
-        // 3:  Num_Cama         (2503)
-        // 4:  F_Ingreso        (2025-07-21 13:19:00)
-        // 5:  Cod_Eps          (901021565S)
-        // 6:  Nom_Eps          (EMSSANAR EPS SAS)
-        // 7:  Hist_Clinica     (2691413)
-        // 8:  Tipo_Ident       (RC)
-        // 9:  Num_Ident        (1112935959)
-        // 10: Nombre           (ERICK)
-        // 11: Apellido1        (ARBOLEDA)
-        // 12: Apellido2        (CARVAJAL)
-        // 13: Sexo             (M)
-        // 14: Fec_Nacimiento   (2023/01/04)
-        // 15: CIE10            (K613)
-        // 16: Diagnostico      (ABSCESO ISQUIORRECTAL)
+        // 2:  Nom_Sala         (SALA PRUEBA A)
+        // 3:  Num_Cama         (A1)
+        // 4:  F_Ingreso        (2025-07-20 08:00:00)
+        // 5:  Cod_Eps          (000001S)
+        // 6:  Nom_Eps          (EPS DE PRUEBA)
+        // 7:  Hist_Clinica     (9000001)
+        // 8:  Tipo_Ident       (CC)
+        // 9:  Num_Ident        (1000001)
+        // 10: Nombre           (ANA)
+        // 11: Apellido1        (PRUEBA)
+        // 12: Apellido2        (UNO)
+        // 13: Sexo             (F)
+        // 14: Fec_Nacimiento   (1980/01/01)
+        // 15: CIE10            (A419)
+        // 16: Diagnostico      (SEPSIS)
         // 17: Antimicrobiano   (Piperacilina / tazobactam vial x 4.5 gr)
         // 18: Instrucciones    (1400 MILIGRAMOS, ENDOVENOSA, Cada 8 horas, por 24 HORAS)
         // 19: Fecha+hora sumi  (2025-08-03 00:02:56)
@@ -246,6 +233,7 @@ class Procedimiento extends Model
      * Ancho máximo de las columnas de texto de deta_procedimientos.
      */
     private const LIMITES = [
+        'Cod_Medicamento'   => 20,
         'Cod_Sala'          => 20,
         'Nom_Sala'          => 255,
         'Num_Cama'          => 20,
@@ -253,7 +241,7 @@ class Procedimiento extends Model
         'Nom_Eps'           => 255,
         'Tipo_Ident'        => 5,
         'Num_Ident'         => 20,
-        'Servicio'          => 100,
+        'Servicio'          => 150,
         'Estado'            => 50,
         'Medico_Trata'      => 255,
         'Cod_Diag'          => 10,
@@ -312,7 +300,7 @@ class Procedimiento extends Model
             'vial', 'ampolla', 'tableta', 'tabletas', 'bolsa', 'capsula', 'cápsula',
             'capsulas', 'cápsulas', 'solucion', 'solución', 'inyectable', 'crema',
             'parche', 'suspension', 'suspensión', 'jarabe', 'comprimido', 'comprimidos',
-            'polvo', 'gel', 'ovulo', 'óvulo', 'supositorio',
+            'polvo', 'gel', 'ovulo', 'óvulo', 'supositorio', 'frasco',
         ];
 
         $nombre = $texto;
@@ -323,9 +311,15 @@ class Procedimiento extends Model
         // Si quedó concentración pegada al nombre (ej: "Linezolid 2mg/ml."), cortarla también
         $nombre = preg_replace('/\s+\d+[\d.,]*\s*(mg|mcg|g|ml|ui|iu)\/?(ml|mg)?[\.\s].*/i', '', $nombre);
 
-        // Normalizar separadores de combinaciones: " / " y " - " → "/"
+        // Lo mismo si la concentración viene sin forma farmacéutica
+        // ("Anfotericina B Liposomal x 50 mg") o en gramos ("... Avibactam 2 gr - 0.5 gr/ 10 ml").
+        $nombre = preg_replace('/\s+(x\s+)?\d+[\d.,]*\s*(mg|mcg|gr|g|ml|ui)\b.*$/i', '', $nombre);
+
+        // Normalizar separadores de combinaciones: " / ", " - " y " + " → "/"
         $nombre = preg_replace('/\s*\/\s*/', '/', $nombre);
-        $nombre = preg_replace('/\s+\-\s+/', '/', $nombre);
+        $nombre = preg_replace('/\s+[\-+]\s+/', '/', $nombre);
+        // El hospital lo escribe de las dos formas, según la presentación.
+        $nombre = str_ireplace('trimetoprin', 'trimetoprim', $nombre);
 
         // Estandarizar en MAYÚSCULA para que un mismo antibiótico no se
         // divida en varios grupos por diferencias de capitalización.

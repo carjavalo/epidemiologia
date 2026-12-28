@@ -16,10 +16,17 @@ use Illuminate\Support\Facades\DB;
  * importe después) y pone el nombre del catálogo en los registros que ya
  * estaban cargados con ese texto. El original queda en `ubicacion_cruda`, así
  * que mover o quitar un vínculo devuelve esos registros a donde corresponde.
+ *
+ * Los servicios llegan por las dos bases: la ubicación de una muestra y la sala
+ * de una orden de PROA (ver FUENTES).
  */
 class TextosServicio
 {
-    private const TABLA = 'seguimiento_microbiologico';
+    /** tabla => [columna con el servicio que se muestra, columna con el texto original] */
+    private const FUENTES = [
+        'seguimiento_microbiologico' => ['ubicacion', 'ubicacion_cruda'],
+        'deta_procedimientos'        => ['Servicio', 'Nom_Sala'],
+    ];
 
     /** Palabras que no ayudan a reconocer un servicio. */
     private const VACIAS = ['DE', 'DEL', 'LA', 'LAS', 'EL', 'LOS', 'Y', 'E', 'EN', 'PISO', 'SALA', 'UNIDAD', 'SERVICIO'];
@@ -141,7 +148,7 @@ class TextosServicio
             foreach (self::combinaciones() as $fila) {
                 if ($fila['cruda'] !== null && $fila['ubicacion'] === $eq->valor
                     && Estandarizador::clave($fila['cruda']) === $eq->clave) {
-                    $n += self::filas($fila)->update(['ubicacion' => $fila['cruda']]);
+                    $n += self::filas($fila)->update([self::FUENTES[$fila['tabla']][0] => $fila['cruda']]);
                 }
             }
             $eq->delete();
@@ -202,18 +209,24 @@ class TextosServicio
                     ->update(['servicio' => $servicio->nombre, 'clave' => $clave]);
             }
 
-            return DB::table(self::TABLA)
-                ->whereRaw('HEX(ubicacion) = ?', [strtoupper(bin2hex($anterior))])
-                ->update(['ubicacion' => $servicio->nombre]);
+            return self::sumarFuentes(fn ($q, $columna) => $q
+                ->whereRaw("HEX({$columna}) = ?", [strtoupper(bin2hex($anterior))])
+                ->update([$columna => $servicio->nombre]));
         });
     }
 
     /** Registros que muestran hoy ese servicio. */
     public static function registrosDe(Servicio $servicio): int
     {
-        return DB::table(self::TABLA)
-            ->whereRaw('HEX(ubicacion) = ?', [strtoupper(bin2hex($servicio->nombre))])
-            ->count();
+        return self::sumarFuentes(fn ($q, $columna) => $q
+            ->whereRaw("HEX({$columna}) = ?", [strtoupper(bin2hex($servicio->nombre))])
+            ->count());
+    }
+
+    /** @param  callable(\Illuminate\Database\Query\Builder, string): int  $hacer */
+    private static function sumarFuentes(callable $hacer): int
+    {
+        return collect(self::FUENTES)->map(fn ($cols, $tabla) => $hacer(DB::table($tabla), $cols[0]))->sum();
     }
 
     /**
@@ -285,9 +298,10 @@ class TextosServicio
                 && Estandarizador::clave($fila['cruda']) === $clave;
 
             if ($traducido || Estandarizador::clave($fila['ubicacion']) === $clave) {
+                [$columna, $original] = self::FUENTES[$fila['tabla']];
                 $n += self::filas($fila)->update([
-                    'ubicacion_cruda' => $fila['cruda'] ?? $fila['ubicacion'],
-                    'ubicacion'       => $destino,
+                    $original => $fila['cruda'] ?? $fila['ubicacion'],
+                    $columna  => $destino,
                 ]);
             }
         }
@@ -300,30 +314,35 @@ class TextosServicio
      * Se agrupa por HEX porque la intercalación de MariaDB trata como iguales
      * «CONSULTA EXTERNA» y «Consulta Externa», que aquí son cosas distintas.
      *
-     * @return array<int, array{ubicacion: string, cruda: ?string, n: int}>
+     * @return array<int, array{tabla: string, ubicacion: string, cruda: ?string, n: int}>
      */
     private static function combinaciones(): array
     {
-        return DB::table(self::TABLA)
-            ->whereNotNull('ubicacion')
-            ->where('ubicacion', '<>', '')
-            ->selectRaw('HEX(ubicacion) as u, HEX(ubicacion_cruda) as c, COUNT(*) as n')
-            ->groupByRaw('HEX(ubicacion), HEX(ubicacion_cruda)')
-            ->get()
-            ->map(fn ($f) => [
-                'ubicacion' => hex2bin($f->u),
-                'cruda'     => $f->c === null || $f->c === '' ? null : hex2bin($f->c),
-                'n'         => (int) $f->n,
-            ])
-            ->all();
+        return collect(self::FUENTES)->flatMap(function ($columnas, $tabla) {
+            [$columna, $original] = $columnas;
+
+            return DB::table($tabla)
+                ->whereNotNull($columna)
+                ->where($columna, '<>', '')
+                ->selectRaw("HEX({$columna}) as u, HEX({$original}) as c, COUNT(*) as n")
+                ->groupByRaw("HEX({$columna}), HEX({$original})")
+                ->get()
+                ->map(fn ($f) => [
+                    'tabla'     => $tabla,
+                    'ubicacion' => hex2bin($f->u),
+                    'cruda'     => $f->c === null || $f->c === '' ? null : hex2bin($f->c),
+                    'n'         => (int) $f->n,
+                ]);
+        })->all();
     }
 
     private static function filas(array $fila)
     {
-        $q = DB::table(self::TABLA)->whereRaw('HEX(ubicacion) = ?', [strtoupper(bin2hex($fila['ubicacion']))]);
+        [$columna, $original] = self::FUENTES[$fila['tabla']];
+        $q = DB::table($fila['tabla'])->whereRaw("HEX({$columna}) = ?", [strtoupper(bin2hex($fila['ubicacion']))]);
 
         return $fila['cruda'] === null
-            ? $q->where(fn ($w) => $w->whereNull('ubicacion_cruda')->orWhere('ubicacion_cruda', ''))
-            : $q->whereRaw('HEX(ubicacion_cruda) = ?', [strtoupper(bin2hex($fila['cruda']))]);
+            ? $q->where(fn ($w) => $w->whereNull($original)->orWhere($original, ''))
+            : $q->whereRaw("HEX({$original}) = ?", [strtoupper(bin2hex($fila['cruda']))]);
     }
 }

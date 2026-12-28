@@ -1,6 +1,6 @@
 @extends('adminlte::page')
 
-@section('title', 'Importar seguimiento microbiológico')
+@section('title', 'Importar bases de datos')
 
 @section('content_top_nav_right')
     @include('partials.notificaciones-bell')
@@ -8,18 +8,14 @@
 
 @section('content_header')
     <div class="imp-head">
-        <h1 class="imp-title"><i class="fas fa-file-import mr-2"></i>Importar seguimiento microbiológico</h1>
-        <p class="imp-sub">Carga los archivos de epidemiología y PROA. Se aceptan .xlsx, .ods, .csv y .txt</p>
+        <h1 class="imp-title"><i class="fas fa-file-import mr-2"></i>Importar bases de datos</h1>
+        <p class="imp-sub">Microbiología y PROA. Puedes subir una sola o las dos, en cualquier orden.</p>
     </div>
 @stop
 
 @section('content')
 
     @php
-        $avisos     = session('avisos_importacion', []);
-        $resEpi     = session('resultado_epidemiologia');
-        $resProa    = session('resultado_proa');
-        $hayResumen = $resEpi || $resProa;
         // Datos complementarios: paso 1 (revisión, nada guardado) y paso 2 (aplicado).
         $revision   = session('complementos_revision');
         $aplicados  = session('complementos_aplicados');
@@ -65,35 +61,14 @@
         @endif
 
         {{-- ── Resumen de la última importación ─────────────────────────── --}}
-        @if($hayResumen)
-            <div class="imp-cell imp-cell--half">
-                <div class="imp-card imp-card--epi">
-                    <div class="imp-card-head">
-                        <span class="imp-ico"><i class="fas fa-vial"></i></span>
-                        <h3>Epidemiología</h3>
-                    </div>
-                    <div class="imp-stats">
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_epidemiologia.procesados', 0) }}</span>
-                            <span class="imp-stat-lbl">Procesados</span>
-                        </div>
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_epidemiologia.pacientesCreados', 0) }}</span>
-                            <span class="imp-stat-lbl">Pacientes nuevos</span>
-                        </div>
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_epidemiologia.seguimientosCreados', 0) }}</span>
-                            <span class="imp-stat-lbl">Seguimientos</span>
-                        </div>
-                        <div class="imp-stat {{ session('resultado_epidemiologia.omitidos', 0) > 0 ? 'is-warn' : '' }}">
-                            <span class="imp-stat-num">{{ session('resultado_epidemiologia.omitidos', 0) }}</span>
-                            <span class="imp-stat-lbl">Omitidos</span>
-                        </div>
-                    </div>
+        @if(session('resultado_epidemiologia') || session('resultado_proa'))
+            <div class="imp-cell imp-cell--full">
+                @include('seguimiento.partials.resultado-importacion')
+            </div>
+        @endif
 
-                    {{-- Lo que el extracto de Servinte aportó a este bloque. El
-                         archivo de Epicenter trae la microbiología; Servinte trae
-                         el resto (asegurador, municipio, servicio, estancia). --}}
+        {{-- EXCEL DE SERVINTE (desactivado): lo que el extracto aportó a microbiología.
+
                     @if(session()->has('resultado_epidemiologia.servinte'))
                         @php
                             $sv = session('resultado_epidemiologia.servinte');
@@ -119,48 +94,7 @@
                             @endif
                         </p>
                     @endif
-                </div>
-            </div>
-
-            <div class="imp-cell imp-cell--half">
-                <div class="imp-card imp-card--proa">
-                    <div class="imp-card-head">
-                        <span class="imp-ico"><i class="fas fa-capsules"></i></span>
-                        <h3>
-                            PROA
-                            {{-- Los datos de este bloque ya no vienen del TXT de PROA
-                                 sino del extracto de Servinte, así que se muestra a qué
-                                 fecha está cortado. --}}
-                            @if(session('resultado_proa.corte_hasta'))
-                                <span class="imp-corte">
-                                    extracto del
-                                    {{ \Carbon\Carbon::parse(session('resultado_proa.corte_desde'))->format('d/m/Y') }}
-                                    al {{ \Carbon\Carbon::parse(session('resultado_proa.corte_hasta'))->format('d/m/Y') }}
-                                </span>
-                            @endif
-                        </h3>
-                    </div>
-                    <div class="imp-stats">
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_proa.procesados', 0) }}</span>
-                            <span class="imp-stat-lbl">Procesados</span>
-                        </div>
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_proa.actualizados', 0) }}</span>
-                            <span class="imp-stat-lbl">Actualizados</span>
-                        </div>
-                        <div class="imp-stat">
-                            <span class="imp-stat-num">{{ session('resultado_proa.sinPaciente', 0) }}</span>
-                            <span class="imp-stat-lbl">Sin paciente</span>
-                        </div>
-                        <div class="imp-stat {{ session('resultado_proa.omitidos', 0) > 0 ? 'is-warn' : '' }}">
-                            <span class="imp-stat-num">{{ session('resultado_proa.omitidos', 0) }}</span>
-                            <span class="imp-stat-lbl">Omitidos</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        @endif
+        --}}
 
         {{-- ── Datos complementarios, paso 1: lo que pasaría ─────────────── --}}
         {{-- Nada de esto está guardado todavía. Se muestra para que la persona
@@ -323,37 +257,6 @@
             </div>
         @endif
 
-        {{-- ── Detalle de filas con problemas ───────────────────────────── --}}
-        @if(!empty($avisos))
-            <div class="imp-cell imp-cell--full">
-                <div class="imp-card imp-card--warn">
-                    <div class="imp-card-head">
-                        <span class="imp-ico imp-ico--warn"><i class="fas fa-triangle-exclamation"></i></span>
-                        <div>
-                            <h3>{{ count($avisos) }} fila(s) necesitan revisión</h3>
-                            <p class="imp-card-sub">
-                                El resto se importó con normalidad. Cada línea indica la fila, el paciente
-                                y la columna del archivo que hay que corregir.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div class="imp-avisos">
-                        @foreach(array_slice($avisos, 0, 300) as $aviso)
-                            <div class="imp-aviso">{{ $aviso }}</div>
-                        @endforeach
-                    </div>
-
-                    @if(count($avisos) > 300)
-                        <p class="imp-card-sub mt-2 mb-0">
-                            Se muestran las primeras 300 de {{ count($avisos) }}.
-                            El detalle completo queda en <code>storage/logs/laravel.log</code>.
-                        </p>
-                    @endif
-                </div>
-            </div>
-        @endif
-
         {{-- ── Formulario de carga ──────────────────────────────────────── --}}
         <div class="imp-cell imp-cell--full">
             <div class="imp-card">
@@ -365,22 +268,10 @@
                 <form action="{{ route('seguimiento.importar.procesar') }}" method="POST" enctype="multipart/form-data">
                     @csrf
 
-                    <div class="imp-fields">
-                        <div class="imp-field">
-                            <label for="archivo_epidemiologia">
-                                Epidemiología <span class="imp-opt">opcional</span>
-                            </label>
-                            <input type="file" id="archivo_epidemiologia" name="archivo_epidemiologia"
-                                   class="form-control" accept=".txt,.csv,.xlsx,.ods">
-                            <small>Base madre de seguimiento microbiológico (Epicenter).</small>
-                        </div>
+                    @include('seguimiento.partials.campos-importar', ['prefijo' => 'imp'])
 
-                        {{-- Reemplaza al antiguo cargador del TXT de PROA: esos datos
-                             ahora vienen del extracto de Servinte y llenan los mismos
-                             campos del bloque PROA. --}}
-                        {{-- Este cargador se habilita solo cuando ya hay pacientes:
-                             el extracto se cruza con ellos por documento, así que
-                             subirlo antes no tendría con qué cruzar. --}}
+        {{-- EXCEL DE SERVINTE (desactivado): PROA se importa del .txt de antibióticos.
+
                         <div class="imp-field">
                             <label for="archivo_servinte">
                                 PROA / Servinte
@@ -406,22 +297,7 @@
                                 </small>
                             @endif
                         </div>
-                    </div>
 
-                    {{-- Los dos archivos juntos pasan de los 40 MB que admite el
-                         servidor en una sola petición, así que conviene subirlos
-                         de a uno. Basta con mandar alguno de los dos. --}}
-                    <p class="imp-nota-separado">
-                        <i class="fas fa-info-circle mr-1"></i>
-                        Puede subir uno solo o los dos. Si los dos juntos pasan de 40 MB
-                        el servidor rechaza el envío: en ese caso súbalos por separado,
-                        primero uno y después el otro.
-                    </p>
-
-                    {{-- La aplicación se sirve con `artisan serve`, que atiende una
-                         petición a la vez: durante el cargue nadie más puede usarla.
-                         Decirlo evita que alguien crea que se colgó y vuelva a
-                         enviar el formulario. --}}
                     <div class="imp-nota-lenta" id="imp-nota-servinte" style="display:none;">
                         <i class="fas fa-clock mr-1"></i>
                         Mientras se procesa el extracto de Servinte la página queda en espera
@@ -429,20 +305,19 @@
                         espera a que termine.
                     </div>
 
+        --}}
+
                     <div class="imp-actions">
                         <button type="submit" class="btn btn-primary" id="imp-enviar">
-                            <i class="fas fa-upload mr-1"></i> Procesar archivos
+                            <i class="fas fa-upload mr-1"></i> Importar
                         </button>
                     </div>
                 </form>
             </div>
         </div>
 
-        {{-- ── Datos complementarios desde Servinte ─────────────────────── --}}
-        {{-- Carga aparte del extracto, solo para la identidad del paciente.
-             Lee Grupo1, Grupo2 y CIe10 y se salta las órdenes de medicamento,
-             así que es mucho más rápida que el campo «PROA / Servinte». Va en
-             dos pasos: este botón solo revisa; escribir es otro clic. --}}
+        {{-- EXCEL DE SERVINTE (desactivado): datos complementarios de los pacientes.
+
         <div class="imp-cell imp-cell--full">
             <div class="imp-card">
                 <div class="imp-card-head">
@@ -481,6 +356,8 @@
                 </form>
             </div>
         </div>
+
+        --}}
 
     </div>
 @stop
@@ -563,17 +440,6 @@
         background: #f4f6fb;
         color: #8b93a5;
         cursor: not-allowed;
-    }
-    /* Aviso de que los dos archivos se pueden subir por separado. */
-    .imp-nota-separado {
-        margin: 14px 0 0;
-        padding: 10px 14px;
-        background: #e7f3fb;
-        border-left: 3px solid #8ec7e8;
-        border-radius: 0 10px 10px 0;
-        color: #14556f;
-        font-size: .86rem;
-        line-height: 1.5;
     }
     /* Aviso de que el cargue deja la aplicación en espera. */
     .imp-nota-lenta {
@@ -696,31 +562,15 @@
 
 @section('js')
 <script>
-// Único script de esta pantalla, y existe por una razón concreta: el cargue de
-// Servinte tarda cerca de un minuto y la aplicación se sirve con un servidor de
-// un solo proceso, así que mientras procesa no responde a nadie. Sin esto, el
-// usuario cree que se colgó, vuelve a hacer clic y dispara un segundo cargue.
 $(function () {
-    var $archivo = $('#archivo_servinte');
-    var $nota    = $('#imp-nota-servinte');
-    var $boton   = $('#imp-enviar');
-
-    // El aviso aparece solo cuando se elige el archivo que de verdad tarda.
-    $archivo.on('change', function () {
-        $nota.toggle(this.files.length > 0);
+    // Nombre del archivo elegido en cada campo
+    $('.custom-file-input').on('change', function () {
+        $(this).next('.custom-file-label').text(this.files.length ? this.files[0].name : 'Seleccionar archivo...');
     });
 
-    $boton.closest('form').on('submit', function () {
-        var lento = $archivo.length && $archivo[0].files.length > 0;
-
-        $boton.prop('disabled', true).html(
-            '<i class="fas fa-spinner fa-spin mr-1"></i> ' +
-            (lento ? 'Procesando, puede tardar un minuto...' : 'Procesando...')
-        );
-
-        if (lento) {
-            $nota.show();
-        }
+    // Un archivo grande tarda: sin esto se vuelve a pulsar y se envía dos veces.
+    $('#imp-enviar').closest('form').on('submit', function () {
+        $('#imp-enviar').prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> Importando...');
     });
 
     // Datos complementarios: revisar y aplicar también tardan (miles de

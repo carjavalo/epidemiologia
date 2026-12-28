@@ -91,16 +91,10 @@
         // ── Datos de la barra de contexto ───────────────────────────────────
         // El nombre del servicio abierto no se imprimía en ninguna parte: la
         // única pista de dónde estabas era el texto del botón "Volver".
-        $ctxServicio  = $servicioSeleccionado
-            ? (optional($serviciosPaginados->first())->ubicacion ?: $servicioSeleccionado)
-            : null;
-        $ctxPacientes = $ctxServicio
-            ? ($pacientesPaginados ? $pacientesPaginados->total() : ($pacientesCountPorServicio[$ctxServicio] ?? 0))
-            : 0;
-        $ctxProa      = $ctxServicio ? ($proaCountPorServicio[$ctxServicio] ?? 0) : 0;
-        $ctxServicios = method_exists($serviciosPaginados, 'total')
-            ? $serviciosPaginados->total()
-            : count($serviciosPaginados);
+        $ctxServicio  = $servicioSeleccionado ?? $servicioNoExiste;
+        $ctxPacientes = $pacientesPaginados?->total() ?? 0;
+        $ctxProa      = $servicioSeleccionado ? ($serviciosPaginados->first()?->con_proa ?? 0) : 0;
+        $ctxServicios = $serviciosPaginados->total();
 
         // ── Fichas de filtro activo ─────────────────────────────────────────
         // Cada una lleva su propio enlace para quitarse sin tocar las demás.
@@ -130,14 +124,14 @@
     {{-- Barra de contexto: dice en qué servicio estás y, al desplegar un
          paciente, también en cuál. Se ancla arriba con position:sticky. --}}
     <div class="r-ctx">
-        @if($servicioSeleccionado)
+        @if($ctxServicio)
             <a href="{{ route('registros.index') }}" class="r-ctx-volver js-nav" title="Volver a servicios">
                 <i class="fas fa-arrow-left"></i>
             </a>
         @endif
         <div class="r-ctx-tit">
             <span class="r-ctx-ruta">
-                @if($servicioSeleccionado)
+                @if($ctxServicio)
                     <a href="{{ route('registros.index') }}" class="js-nav">Servicios</a>
                     <i class="fas fa-chevron-right" style="font-size:.58rem"></i>
                 @else
@@ -158,12 +152,12 @@
         </span>
 
         <div class="r-ctx-nums">
-            @if($servicioSeleccionado)
+            @if($ctxServicio)
                 <span class="r-chip r-chip--neut">
                     <i class="fas fa-users mr-1"></i><b>{{ $ctxPacientes }}</b>&nbsp;{{ $ctxPacientes == 1 ? 'paciente' : 'pacientes' }}
                 </span>
                 @if($ctxProa > 0)
-                    <span class="r-chip r-chip--ok" title="Pacientes con intervención PROA registrada">
+                    <span class="r-chip r-chip--ok" title="Pacientes con tratamiento antibiótico en PROA">
                         <i class="fas fa-capsules mr-1"></i><b>{{ $ctxProa }}</b>&nbsp;con PROA
                     </span>
                 @endif
@@ -222,7 +216,7 @@
 
     {{-- Leyenda de grupos: el color de cada tarjeta dice a qué grupo pertenece.
          Un grupo sin nombre (servicios que solo comparten color) muestra sus servicios. --}}
-    @if(!$servicioSeleccionado && ($gruposLeyenda ?? collect())->isNotEmpty() && count($serviciosPaginados))
+    @if(!$ctxServicio && ($gruposLeyenda ?? collect())->isNotEmpty() && count($serviciosPaginados))
         <div class="r-grupos-leyenda" aria-label="Grupos de servicios">
             @foreach($gruposLeyenda as $g)
                 <span class="r-grupo-chip" style="{{ $g->estiloBloque() }}" title="{{ $g->etiqueta(null) }}">{{ $g->etiqueta() }}</span>
@@ -232,22 +226,22 @@
     @endif
 
     {{-- GRID PRINCIPAL --}}
-    <div class="row {{ $servicioSeleccionado ? 'justify-content-center' : '' }}">
-        @if(!$servicioSeleccionado)
+    <div class="row {{ $ctxServicio ? 'justify-content-center' : '' }}">
+        @if(!$ctxServicio)
             {{-- ============================================ --}}
             {{-- VISTA SERVICIOS: Grid de tarjetas de servicios --}}
             {{-- ============================================ --}}
             @forelse($serviciosPaginados as $servicio)
                 @php
-                    $servicioNombre = $servicio->ubicacion;
-                    // Conteo directo de pacientes por servicio (correcto y eficiente).
-                    $totalPacientes = $pacientesCountPorServicio[$servicioNombre] ?? 0;
-                    $totalProaServicio = $proaCountPorServicio[$servicioNombre] ?? 0;
+                    $servicioNombre = $servicio->servicio;
+                    $totalPacientes = $servicio->pacientes;
+                    $totalProaServicio = $servicio->con_proa;
                     $grupoTile = $gruposServicio[$servicioNombre] ?? null;
                 @endphp
 
                 <div class="col-servicio mb-3">
-                    <a href="{{ route('registros.index', ['servicio' => $servicioNombre]) }}"
+                    {{-- El número de la tarjeta respeta los filtros: la lista que abre, también. --}}
+                    <a href="{{ route('registros.index', array_filter(['servicio' => $servicioNombre, 'anio' => $anio, 'mes' => $mes, 'tipo' => $tipo !== 'todos' ? $tipo : null])) }}"
                        class="service-tile"
                        @if($grupoTile) style="{{ $grupoTile->estiloBloque() }}" @endif
                        title="{{ $servicioNombre }}{{ $grupoTile?->nombre ? ' · ' . $grupoTile->nombre : '' }}">
@@ -266,7 +260,7 @@
                                 <i class="fas fa-users mr-1"></i>{{ $totalPacientes }} paciente(s)
                             </span>
                             @if($totalProaServicio > 0)
-                                <span class="service-tile-proa" title="Pacientes con intervención PROA registrada">
+                                <span class="service-tile-proa" title="Pacientes con tratamiento antibiótico en PROA">
                                     <i class="fas fa-capsules mr-1"></i>{{ $totalProaServicio }} PROA
                                 </span>
                             @endif
@@ -278,13 +272,17 @@
                 <div class="col-12">
                     @if(!empty($avisoSoloProa))
                         <div class="alert alert-warning">
-                            <h6 class="mb-1"><i class="fas fa-exclamation-triangle mr-2"></i>Paciente sin microbiología</h6>
+                            <h6 class="mb-1"><i class="fas fa-exclamation-triangle mr-2"></i>{{ $avisoSoloProa['sin_sala'] ? 'Paciente sin servicio' : 'Paciente sin ficha' }}</h6>
                             <p class="mb-1">
-                                El paciente <strong>{{ $avisoSoloProa['nombre'] ?: ('documento ' . $avisoSoloProa['documento']) }}</strong>
+                                <strong>{{ $avisoSoloProa['nombre'] ?: ('Documento ' . $avisoSoloProa['documento']) }}</strong>
                                 (doc. {{ $avisoSoloProa['documento'] }}@if(!empty($avisoSoloProa['sala'])) · {{ $avisoSoloProa['sala'] }}@endif)
-                                tiene <strong>tratamiento PROA</strong> pero <strong>no tiene registros de microbiología / epidemiología</strong>.
+                                @if($avisoSoloProa['sin_sala'])
+                                    tiene órdenes de PROA que llegaron sin la sala, así que no se sabe en qué servicio mostrarlo.
+                                @else
+                                    tiene órdenes de PROA cargadas con el formato anterior, que no creaba al paciente.
+                                @endif
                             </p>
-                            <small class="text-muted">Por eso no aparece en la vista por servicios. Su información de tratamiento está en la base de PROA.</small>
+                            <small class="text-muted">Aparecerá en su servicio cuando venga {{ $avisoSoloProa['sin_sala'] ? 'con sala ' : '' }}en un archivo de microbiología o de PROA.</small>
                         </div>
                     @else
                         <div class="alert alert-info text-center">
@@ -299,22 +297,18 @@
             {{-- VISTA PACIENTES: Grid expandido de pacientes del servicio --}}
             {{-- ============================================ --}}
             @php
-                // El servicio pedido puede no existir: un enlace guardado con el
-                // nombre viejo deja de encontrarlo cuando el catálogo se
-                // estandariza ("1 PISO URGENCIAS SOAT" pasó a ser "SOAT").
-                $servicioActual = $serviciosPaginados->first();
-                $servicioNombre = $servicioActual?->ubicacion ?? $servicioSeleccionado;
-                $pacientesPorServicio = $dataPorServicio[$servicioNombre] ?? collect();
-                $servicioKey = 'servicio-' . md5((string) $servicioNombre);
-                $totalProaServicioActual = $proaCountPorServicio[$servicioNombre] ?? 0;
+                $servicioKey = 'servicio-' . md5((string) $servicioSeleccionado);
             @endphp
 
-            @if($servicioActual === null)
+            {{-- Un enlace guardado con el nombre viejo deja de encontrar el servicio
+                 cuando el catálogo se estandariza ("1 PISO URGENCIAS SOAT" pasó a
+                 ser "SOAT"). --}}
+            @if($servicioNoExiste)
                 <div class="col-12">
                     <div class="r-aviso r-aviso--adv">
                         <i class="fas fa-triangle-exclamation"></i>
                         <span>
-                            <b>No se encontró el servicio «{{ $servicioSeleccionado }}»</b>
+                            <b>No se encontró el servicio «{{ $servicioNoExiste }}»</b>
                             Puede que el enlace sea antiguo: al estandarizar los servicios, varios
                             cambiaron de nombre. Vuelve a la lista y elígelo de nuevo.
                         </span>
@@ -327,7 +321,7 @@
             @endif
 
             {{-- Info de paginación de pacientes --}}
-            @if($pacientesPaginados)
+            @if($pacientes->isNotEmpty())
                 <div class="col-12 mb-2">
                     <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
                         <span class="text-muted small">
@@ -346,16 +340,16 @@
                 @endforeach
             </datalist>
 
+            @if($servicioSeleccionado)
             <div class="col-12">
                 <div class="pacientes-scroll-container">
                     <div class="row justify-content-center">
-                        @forelse($pacientesPorServicio as $pacienteId => $info)
+                        @forelse($pacientes as $pacienteId => $info)
                                 @php
                                     $paciente             = $info['paciente'];
-                                    $seguimiento          = $info['seguimiento'];
-                                    $medicamentosPorPaciente = $info['medicamentos']; // collection|null
+                                    // Cada base llega en su archivo: el paciente puede tener una sola.
+                                    $tieneMicro           = $info['tiene_micro'];
                                     $tienePROA            = $info['tiene_proa'];
-                                    $primerRegistro       = $tienePROA ? $medicamentosPorPaciente->first()?->first() : null;
                                     $pacienteKey          = $servicioKey . '-pac-' . md5($pacienteId);
                                     // Estado general del paciente: completo si epidemiología está toda
                                     // registrada y (no tiene PROA o PROA también está completo).
@@ -366,13 +360,11 @@
                                     // aquí una sola vez y se reutilizan más abajo, en los bloques de
                                     // epidemiología y PROA. Antes se hacían dentro de cada bloque, o sea
                                     // después de imprimir esta cabecera, que es donde hacen falta.
-                                    $gruposMicro = collect($info['seguimientos'])->groupBy(function ($r) {
-                                        if (!empty($r->caso_id)) {
-                                            return 'caso-' . $r->caso_id;
-                                        }
-                                        $n = trim((string) ($r->microorganismo ?? ''));
-                                        return $n === '' ? '__SIN_MICROORGANISMO__' : mb_strtoupper($n, 'UTF-8');
-                                    });
+                                    // Un mismo germen en otro servicio va en su propio bloque: juntos
+                                    // compartirían formulario dos hospitalizaciones.
+                                    $gruposMicro = collect($info['seguimientos'])
+                                        ->groupBy(fn ($r) => \App\Models\CasoMicroorganismo::claveBloque($r)
+                                            . (isset($info['de_otro_servicio'][$r->id]) ? '|otro' : ''));
                                     $totalMicro        = $gruposMicro->count();
                                     // Hay a quién copiarle los datos del paciente: otro bloque aquí, u
                                     // otro microorganismo suyo en otro servicio o fuera del filtro.
@@ -381,22 +373,7 @@
                                         fn ($g) => ! collect($g)->every(fn ($r) => (bool) $r->registrado)
                                     )->count();
 
-                                    // Estado de cada medicamento PROA: sus cursos de 7 días y si ya tiene
-                                    // intervención registrada en todos ellos.
-                                    $estadoMedicamentos = collect();
-                                    if ($tienePROA) {
-                                        $estadoMedicamentos = $medicamentosPorPaciente->map(function ($regs) use ($intervenciones) {
-                                            $cursos = \App\Support\ProaCursos::agrupar($regs);
-                                            return [
-                                                'cursos'     => $cursos,
-                                                'total'      => count($cursos),
-                                                'registrado' => collect($cursos)->every(
-                                                    fn ($c) => $c['representativa'] && $intervenciones->has($c['representativa']->id)
-                                                ),
-                                            ];
-                                        });
-                                    }
-                                    $medSinRegistrar = $estadoMedicamentos->filter(fn ($m) => ! $m['registrado'])->count();
+                                    $medSinRegistrar = $info['medicamentos']->reject(fn ($m) => $m['registrado'])->count();
 
                                     // Texto del chip de la cabecera.
                                     $totalPendientes = $microSinRegistrar + $medSinRegistrar;
@@ -435,13 +412,17 @@
                                               title="{{ $pacienteCompleto ? 'Paciente completo' : 'Quedan registros por completar' }}">
                                             <i class="fas {{ $pacienteCompleto ? 'fa-check' : 'fa-exclamation-circle' }} mr-1"></i>{{ $textoEstado }}
                                         </span>
-                                        @if($tienePROA)
-                                            <span class="r-chip r-chip--neut mr-2" title="Medicamentos con seguimiento PROA">
-                                                <b>{{ $info['total_medic'] }}</b>&nbsp;medicamentos
-                                            </span>
-                                        @else
+                                        @if(! $tienePROA)
                                             <span class="r-chip r-chip--info mr-2" title="Paciente solo en epidemiología">
                                                 <i class="fas fa-vial mr-1"></i>Solo epidemiología
+                                            </span>
+                                        @elseif($info['sin_micro'])
+                                            <span class="r-chip r-chip--info mr-2" title="Paciente sin muestras de microbiología">
+                                                <i class="fas fa-capsules mr-1"></i>Solo PROA
+                                            </span>
+                                        @else
+                                            <span class="r-chip r-chip--neut mr-2" title="Antibióticos con seguimiento PROA">
+                                                <b>{{ $info['medicamentos']->count() }}</b>&nbsp;{{ $info['medicamentos']->count() == 1 ? 'medicamento' : 'medicamentos' }}
                                             </span>
                                         @endif
                                         <i class="fas fa-chevron-down collapse-icon text-muted" style="font-size: 1rem;"></i>
@@ -452,6 +433,7 @@
                             {{-- Resumen de lo que falta. Siempre visible: evita abrir el paciente
                                  solo para descubrir que ya estaba todo registrado. --}}
                             <div class="r-resumen">
+                                @if($tieneMicro)
                                 <span class="r-resumen-item js-resumen-epi r-resumen-item--{{ $info['epi_completo'] ? 'ok' : 'pend' }}">
                                     <i class="fas {{ $info['epi_completo'] ? 'fa-check-circle' : 'fa-exclamation-circle' }}"></i>
                                     Epidemiología
@@ -462,11 +444,18 @@
                                     <b>{{ $totalMicro }}</b>&nbsp;{{ $totalMicro == 1 ? 'microorganismo' : 'microorganismos' }}<!--
                                     --><span class="js-resumen-micro-falta"{!! $microSinRegistrar ? '' : ' style="display:none"' !!}>{{ $microSinRegistrar ? ' · ' . $microSinRegistrar . ' sin registrar' : '' }}</span>
                                 </span>
+                                @elseif($info['sin_micro'])
+                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Sin microbiología</span>
+                                @elseif($info['sin_relacionar'])
+                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Microbiología sin relacionar</span>
+                                @else
+                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Sin microbiología en esta hospitalización</span>
+                                @endif
                                 <span class="r-resumen-sep"></span>
                                 @if($tienePROA)
                                     <span class="r-resumen-item">
                                         <i class="fas fa-capsules"></i>
-                                        PROA <b>{{ $info['total_medic'] }}</b>&nbsp;{{ $info['total_medic'] == 1 ? 'medicamento' : 'medicamentos' }}<!--
+                                        PROA <b>{{ $info['medicamentos']->count() }}</b>&nbsp;{{ $info['medicamentos']->count() == 1 ? 'medicamento' : 'medicamentos' }}<!--
                                         --><span class="js-resumen-proa-falta"{!! $medSinRegistrar ? '' : ' style="display:none"' !!}>{{ $medSinRegistrar ? ' · ' . $medSinRegistrar . ' sin intervención' : '' }}</span>
                                     </span>
                                 @else
@@ -480,8 +469,9 @@
                                 <div class="card-body p-3">
 
                                     {{-- ========================================== --}}
-                                    {{-- BLOQUE 1: EPIDEMIOLOGÍA --}}
+                                    {{-- BLOQUE 1: EPIDEMIOLOGÍA (solo si llegó en el archivo de microbiología) --}}
                                     {{-- ========================================== --}}
+                                    @if($tieneMicro)
                                     @php $epiKey = $pacienteKey . '-epi'; @endphp
                                     <div class="card mb-3 border-info epi-card">
                                         <div class="card-header bg-gradient-info text-white" 
@@ -659,6 +649,16 @@
                                                                         Registro #{{ $loop->iteration }}
                                                                     </label>
                                                                 </div>
+                                                                @if(\App\Support\Estandarizador::clave($fila->ubicacion) !== \App\Support\Estandarizador::clave($servicioSeleccionado))
+                                                                    <span class="r-chip r-chip--info" title="La muestra se tomó en otro servicio, en la misma hospitalización">
+                                                                        <i class="fas fa-hospital-alt mr-1"></i>{{ $fila->ubicacion ?: 'Sin servicio' }}
+                                                                    </span>
+                                                                @endif
+                                                                @if($info['de_otra_fecha']->contains($fila->id))
+                                                                    <span class="r-chip r-chip--neut" title="No es de la hospitalización de los antibióticos de este servicio">
+                                                                        <i class="fas fa-history mr-1"></i>De otra fecha
+                                                                    </span>
+                                                                @endif
                                                                 @if($fila->fecha_toma_muestra)
                                                                     <span class="registro-muestra-fecha">
                                                                         <i class="far fa-calendar-alt mr-1"></i>{{ $fila->fecha_toma_muestra->format('d/m/Y') }}
@@ -1249,9 +1249,31 @@
                                             </div>
                                         </div>
                                     </div>
+                                    @elseif(! $info['sin_micro'])
+                                    {{-- Tiene muestras, pero no de esta hospitalización (o no se sabe):
+                                         mezclarlas aquí haría creer que tienen que ver con estos antibióticos. --}}
+                                    <div class="r-aviso r-aviso--info">
+                                        <i class="fas fa-vial"></i>
+                                        <span>
+                                            @if($info['sin_relacionar'])
+                                                <b>Tiene muestras de microbiología sin relacionar</b>
+                                                Falta una fecha de ingreso válida en la orden o la fecha de toma en la muestra, así que no se sabe si son de esta hospitalización.
+                                            @else
+                                                <b>Sus muestras de microbiología son de otra fecha</b>
+                                                No corresponden a esta hospitalización.
+                                            @endif
+                                            @forelse($info['otras_muestras'] as $otroServicio)
+                                                {{ $loop->first ? 'Están en' : '' }}
+                                                <a href="{{ route('registros.index', ['servicio' => $otroServicio, 'search' => $paciente->identificador_unico]) }}" class="js-nav">{{ $otroServicio }}</a>{{ $loop->last ? '.' : ', ' }}
+                                            @empty
+                                                No traen el servicio donde se tomaron.
+                                            @endforelse
+                                        </span>
+                                    </div>
+                                    @endif
 
                                     {{-- ========================================== --}}
-                                    {{-- BLOQUE 2: PROA (solo si el paciente está en el TXT/tabla de PROA) --}}
+                                    {{-- BLOQUE 2: PROA (solo si el paciente vino en el archivo de PROA) --}}
                                     {{-- ========================================== --}}
                                     @if($tienePROA)
                                     <div class="card mb-2 border-success proa-card">
@@ -1265,7 +1287,7 @@
                                                     <i class="fas fa-capsules mr-2"></i>
                                                     <strong style="font-size: 1rem;">PROA</strong>
                                                     <span class="r-chip r-chip--blanco ml-2" title="Medicamentos con seguimiento">
-                                                        <b>{{ $info['total_medic'] }}</b>&nbsp;{{ $info['total_medic'] == 1 ? 'medicamento' : 'medicamentos' }}
+                                                        <b>{{ $info['medicamentos']->count() }}</b>&nbsp;{{ $info['medicamentos']->count() == 1 ? 'medicamento' : 'medicamentos' }}
                                                     </span>
                                                     <span class="r-chip js-chip-estado ml-2 {{ $info['proa_completo'] ? 'r-chip--ok' : 'r-chip--pend' }}"
                                                           title="{{ $info['proa_completo'] ? 'Todos los antibióticos registrados' : 'Faltan antibióticos por registrar' }}">
@@ -1278,13 +1300,33 @@
                                         <div id="{{ $pacienteKey }}-proa" class="collapse">
                                             <div class="card-body p-3 bg-light">
 
+                                    {{-- La identidad se lee en el bloque de epidemiología; si no lo hay, aquí. --}}
+                                    @unless($tieneMicro)
+                                        @php $edadPaciente = $paciente->fecha_nacimiento?->age; @endphp
+                                        <dl class="r-ficha">
+                                            <div class="r-ficha-dato">
+                                                <dt>Identificación</dt>
+                                                <dd>{{ trim($paciente->tipo_identificacion . ' ' . $paciente->identificador_unico) ?: '—' }}</dd>
+                                            </div>
+                                            <div class="r-ficha-dato">
+                                                <dt>Nacimiento</dt>
+                                                <dd>{{ $paciente->fecha_nacimiento?->format('d/m/Y') ?: '—' }}@if($edadPaciente !== null)<span class="r-sec2"> · {{ $edadPaciente }} años</span>@endif</dd>
+                                            </div>
+                                            <div class="r-ficha-dato">
+                                                <dt>Sexo</dt>
+                                                <dd>{{ $paciente->sexo ?: '—' }}</dd>
+                                            </div>
+                                            <div class="r-ficha-dato">
+                                                <dt>Asegurador</dt>
+                                                <dd>{{ $paciente->asegurador ?: '—' }}</dd>
+                                            </div>
+                                        </dl>
+                                    @endunless
+
                                     {{-- Medicamentos del paciente --}}
-                                    @foreach($medicamentosPorPaciente as $medicamento => $registros)
+                                    @foreach($info['medicamentos'] as $medicamento => $estadoMed)
                                         @php
                                             $medKey = $pacienteKey . '-med-' . md5($medicamento);
-                                            // Los cursos de 7 días y el estado de este medicamento ya se
-                                            // calcularon en el bloque del paciente, para el resumen.
-                                            $estadoMed     = $estadoMedicamentos[$medicamento];
                                             $cursos        = $estadoMed['cursos'];
                                             $totalDosis    = $estadoMed['total'];
                                             $medRegistrado = $estadoMed['registrado'];
@@ -1327,7 +1369,10 @@
                                                             $fechaCard  = $medKey . '-curso-' . $registro->id;
                                                             $regKey     = $fechaCard;
                                                             $fechaLabel = $inicio ? $inicio->format('d/m/Y') : 'Sin fecha';
-                                                            $diaActual  = \App\Support\ProaCursos::diaActual($inicio);
+                                                            // Con el archivo diario se cuenta hasta la última orden: después
+                                                            // de ella no se sabe si el antibiótico siguió.
+                                                            $ultima     = $curso['ultima'];
+                                                            $diaActual  = \App\Support\ProaCursos::diaActual($inicio, $ultima);
                                                             $dosisCurso = $curso['dosis']->count();
                                                         @endphp
 
@@ -1345,12 +1390,23 @@
                                                                         @if($inicio)
                                                                             <span class="r-chip curso-contador ml-2 {{ $diaActual > 7 ? 'r-chip--avi' : 'r-chip--info' }}"
                                                                                   data-inicio="{{ $inicio->format('Y-m-d') }}"
-                                                                                  title="Día de tratamiento (lo ideal son 7 días)">
+                                                                                  data-fin="{{ $ultima?->format('Y-m-d') }}"
+                                                                                  title="Día de tratamiento{{ $ultima ? ' en la última orden, del ' . $ultima->format('d/m/Y') : '' }} (lo ideal son 7 días)">
                                                                                 Día <b>{{ $diaActual }}</b> de 7
                                                                             </span>
                                                                         @endif
+                                                                        @if($curso['adicional'])
+                                                                            <span class="r-chip r-chip--neut ml-1" title="Este tratamiento tiene más de una intervención registrada">
+                                                                                Otra intervención · orden del {{ $registro->Fec_Sumistro ? \Carbon\Carbon::parse($registro->Fec_Sumistro)->format('d/m/Y') : 'sin fecha' }}
+                                                                            </span>
+                                                                        @endif
                                                                         @if($dosisCurso > 1)
-                                                                            <span class="r-chip r-chip--blanco ml-1" title="Dosis dentro de este curso"><b>{{ $dosisCurso }}</b>&nbsp;dosis</span>
+                                                                            <span class="r-chip r-chip--blanco ml-1" title="Órdenes dentro de este curso"><b>{{ $dosisCurso }}</b>&nbsp;órdenes</span>
+                                                                        @endif
+                                                                        @if($curso['muestras']->isNotEmpty())
+                                                                            <span class="r-chip r-chip--info ml-1" title="Muestras de microbiología de la misma hospitalización">
+                                                                                <i class="fas fa-vial mr-1"></i><b>{{ $curso['muestras']->count() }}</b>&nbsp;{{ $curso['muestras']->count() == 1 ? 'muestra' : 'muestras' }}
+                                                                            </span>
                                                                         @endif
                                                                     </div>
                                                                     <i class="fas fa-chevron-down collapse-icon text-muted"></i>
@@ -1385,10 +1441,30 @@
                                                                                     @endif
                                                                                 </div>
                                                                                 <div class="r-curso-pie">
-                                                                                    Inicio {{ $fechaLabel }}@if($excesoCurso > 0) · <b>{{ $excesoCurso }} {{ $excesoCurso == 1 ? 'día' : 'días' }} por encima de los 7 previstos</b>@endif
+                                                                                    Inicio {{ $fechaLabel }}@if($ultima && $dosisCurso > 1) · última orden {{ $ultima->format('d/m/Y') }}@endif @if($excesoCurso > 0) · <b>{{ $excesoCurso }} {{ $excesoCurso == 1 ? 'día' : 'días' }} por encima de los 7 previstos</b>@endif
                                                                                 </div>
                                                                             </div>
                                                                         @endif
+
+                                                                {{-- El cruce con microbiología: mismo paciente y misma hospitalización. --}}
+                                                                <div class="r-cruce">
+                                                                    @if($curso['muestras']->isNotEmpty())
+                                                                        <b>Microbiología de esta hospitalización</b>
+                                                                        <ul>
+                                                                            @foreach($curso['muestras']->take(6) as $mu)
+                                                                                <li>{{ $mu->microorganismo ?: 'Sin microorganismo' }}
+                                                                                    <span class="r-sec2">· {{ implode(' · ', array_filter([$mu->tipo_muestra, $mu->fecha_toma_muestra?->format('d/m/Y'), $mu->ubicacion])) }}</span></li>
+                                                                            @endforeach
+                                                                            @if($curso['muestras']->count() > 6)
+                                                                                <li class="r-sec2">y {{ $curso['muestras']->count() - 6 }} más</li>
+                                                                            @endif
+                                                                        </ul>
+                                                                    @elseif($curso['ingresos']->isEmpty())
+                                                                        <span class="r-sec2">La orden no trae la fecha de ingreso, así que no se puede relacionar con sus muestras.</span>
+                                                                    @else
+                                                                        <span class="r-sec2">Sin muestras de microbiología en esta hospitalización (ingreso {{ \Carbon\Carbon::parse($curso['ingresos']->first())->format('d/m/Y') }}).</span>
+                                                                    @endif
+                                                                </div>
                                                                 @php $interv = $intervenciones[$registro->id] ?? null; @endphp
 
                                                                 <form class="proa-form" data-id="{{ $registro->id }}" data-registrado="{{ $intervenciones->has($registro->id) ? '1' : '0' }}">
@@ -1511,7 +1587,7 @@
                                                                     <div class="col-md-2">
                                                                         <label class="proa-label">FECHA DE INICIO</label>
                                                                         <input type="text" class="form-control form-control-sm bg-light" readonly
-                                                                               value="{{ $registro->Fec_Sumistro ? \Carbon\Carbon::parse($registro->Fec_Sumistro)->format('d/m/Y') : '' }}">
+                                                                               value="{{ $inicio?->format('d/m/Y') }}">
                                                                     </div>
                                                                     <div class="col-md-3">
                                                                         <label class="proa-label">ANTIMICROBIANOS</label>
@@ -1546,13 +1622,23 @@
                                                                         </select>
                                                                     </div>
                                                                 </div>
+                                                                @php
+                                                                    $formula = array_filter([$registro->Presentacion, $registro->Cantidad, $registro->Tiem_Horas, $registro->Dias_Antibioticos]);
+                                                                    // La frecuencia de la orden se propone si está en el catálogo.
+                                                                    $idFrecuencia = $interv ? $interv->id_frecuencia : $catalogos['frecuencias']
+                                                                        ->first(fn ($f) => $registro->Tiem_Horas
+                                                                            && str_starts_with(mb_strtolower($f->descripcion . ' '), mb_strtolower($registro->Tiem_Horas . ' ')))?->id;
+                                                                @endphp
+                                                                @if($registro->Tiem_Horas)
+                                                                    <p class="r-formula"><b>Como se formuló:</b> {{ implode(' · ', $formula) }}</p>
+                                                                @endif
                                                                 <div class="row mb-3">
                                                                     <div class="col-md-3">
                                                                         <label class="proa-label">FRECUENCIA</label>
                                                                         <select class="form-control form-control-sm" name="id_frecuencia">
                                                                             <option value="">— Seleccionar —</option>
                                                                             @foreach($catalogos['frecuencias'] as $item)
-                                                                                <option value="{{ $item->id }}" {{ ($interv?->id_frecuencia ?? '') == $item->id ? 'selected' : '' }}>
+                                                                                <option value="{{ $item->id }}" {{ $idFrecuencia == $item->id ? 'selected' : '' }}>
                                                                                     {{ $item->descripcion }}
                                                                                 </option>
                                                                             @endforeach
@@ -1618,7 +1704,7 @@
                                                                         <label class="proa-label">TIEMPO DE TRATAMIENTO</label>
                                                                         <input type="text" class="form-control form-control-sm bg-white tiempo-tratamiento-auto" readonly
                                                                                name="tiempo_tratamiento"
-                                                                               data-inicio="{{ $registro->Fec_Sumistro ? \Carbon\Carbon::parse($registro->Fec_Sumistro)->format('Y-m-d') : '' }}"
+                                                                               data-inicio="{{ $inicio?->format('Y-m-d') }}" data-fin="{{ $ultima?->format('Y-m-d') }}"
                                                                                value="{{ $interv?->tiempo_tratamiento ?? '' }}"
                                                                                title="Contador automático desde la fecha de inicio (ideal 7 días)"
                                                                                placeholder="Automático">
@@ -1886,7 +1972,7 @@
                                          paciente, no solo los antimicrobianos. Estas no llevan
                                          curso de tratamiento, así que van en una lista aparte y
                                          plegada: son muchas y taparían lo que importa. --}}
-                                    @if(!empty($info['otros_medic']) && $info['otros_medic']->isNotEmpty())
+                                    @if($info['otros_medic']->isNotEmpty())
                                         @php $otrosKey = $pacienteKey . '-otros'; @endphp
                                         <div class="r-otros-medic">
                                             <button class="r-otros-toggle" type="button" data-toggle="collapse"
@@ -1945,7 +2031,9 @@
                         @empty
                             <div class="col-12">
                                 <div class="alert alert-info text-center">
-                                    <i class="fas fa-info-circle mr-2"></i>No se encontraron pacientes en este servicio.
+                                    <i class="fas fa-info-circle mr-2"></i>{{ count($filtrosActivos)
+                                        ? 'Ningún paciente de este servicio cumple los filtros.'
+                                        : 'No se encontraron pacientes en este servicio.' }}
                                 </div>
                             </div>
                         @endforelse
@@ -1960,6 +2048,7 @@
 
                 </div>
             </div>
+            @endif
 
         @endif
     </div>
@@ -3486,22 +3575,24 @@
             // y el número de días en el campo "Tiempo de tratamiento".
             function actualizarContadoresTratamiento() {
                 var hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-                function diasDesde(ini) {
+                // Hasta la última orden si se conoce (data-fin); si no, hasta hoy.
+                function diasDesde(ini, fin) {
                     if (!ini) { return null; }
                     var d = new Date(ini + 'T00:00:00');
                     if (isNaN(d.getTime())) { return null; }
-                    var n = Math.floor((hoy - d) / 86400000) + 1;
+                    var hasta = fin ? new Date(fin + 'T00:00:00') : hoy;
+                    var n = Math.floor((hasta - d) / 86400000) + 1;
                     return n < 1 ? 1 : n;
                 }
                 $('.curso-contador').each(function () {
-                    var n = diasDesde($(this).data('inicio'));
+                    var n = diasDesde($(this).data('inicio'), $(this).data('fin'));
                     if (n === null) { return; }
                     $(this).html('Día <b>' + n + '</b> de 7')
                            .removeClass('r-chip--info r-chip--avi')
                            .addClass(n > 7 ? 'r-chip--avi' : 'r-chip--info');
                 });
                 $('.tiempo-tratamiento-auto').each(function () {
-                    var n = diasDesde($(this).data('inicio'));
+                    var n = diasDesde($(this).data('inicio'), $(this).data('fin'));
                     if (n === null) { return; }
                     this.value = n + (n === 1 ? ' día' : ' días');
                 });

@@ -70,18 +70,14 @@ Route::middleware('auth')->group(function () {
     Route::post('procedimientos/registro-manual', [App\Http\Controllers\RegistroManualController::class, 'store'])
         ->name('registro-manual.store');
 
-    // Rutas de procedimientos (solo lectura)
-    Route::resource('procedimientos', ProcedimientoController::class)->except(['create', 'store']);
+    // Rutas de procedimientos. Eliminar un lote borra también intervenciones y
+    // pacientes: es de administradores, como vaciar la base.
+    Route::resource('procedimientos', ProcedimientoController::class)->except(['create', 'store'])
+        ->middlewareFor('destroy', 'can:admin');
 
     // Ruta para insertar datos de procedimiento en formato pipe
     Route::post('/procedimientos/insertar-detalle', [App\Http\Controllers\ProcedimientoController::class, 'insertarDetalle'])
         ->name('procedimientos.insertar-detalle');
-
-    // Ruta para procesar archivo de texto con datos de procedimientos
-    Route::post('/procedimientos/procesar-archivo', [App\Http\Controllers\ProcedimientoController::class, 'procesarArchivoTxt'])
-        ->name('procedimientos.procesar-archivo');
-
-
 
     // Ruta de registros (vista de pacientes y medicamentos) — abierta a todos los autenticados
     Route::get('registros', [App\Http\Controllers\RegistrosController::class, 'index'])->name('registros.index');
@@ -191,7 +187,7 @@ Route::middleware('auth')->group(function () {
     Route::delete('proa/vaciar', [App\Http\Controllers\ProcedimientoController::class, 'vaciarProa'])
         ->name('proa.vaciar')->middleware('can:admin');
 
-    // Importación de seguimiento microbiológico: TXT epidemiología + TXT PROA
+    // Importación de las bases: microbiología (laboratorio) y PROA (TXT de antibióticos)
     Route::get('seguimiento-microbiologico/importar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'formularioImportacion'])->name('seguimiento.importar');
     Route::post('seguimiento-microbiologico/importar', [App\Http\Controllers\SeguimientoMicrobiologicoController::class, 'importar'])->name('seguimiento.importar.procesar');
 

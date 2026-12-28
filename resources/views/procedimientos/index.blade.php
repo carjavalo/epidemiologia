@@ -13,21 +13,14 @@
             <p class="proc-sub">Importación de bases y listado de procedimientos cargados.</p>
         </div>
         <div class="proc-head-actions">
-            <button type="button" class="btn btn-outline-primary" data-toggle="modal" data-target="#modalImportarEpidemiologia">
-                <i class="fas fa-database mr-1"></i> 1 · Importar bases de datos
-            </button>
-            <button type="button"
-                    class="btn btn-primary"
-                    data-toggle="modal"
-                    data-target="#modalImportarTxt"
-                    @if(($totalPacientes ?? 0) === 0) disabled title="Primero debe importar el archivo de epidemiología" @endif>
-                <i class="fas fa-file-upload mr-1"></i> 2 · PROA
+            <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#modalImportarBases">
+                <i class="fas fa-database mr-1"></i> Importar bases de datos
             </button>
             @if($manual['puede'])
                 <button type="button" class="btn btn-outline-primary"
                         data-toggle="modal" data-target="#modalRegistroManual"
-                        @if($totalSeguimientos === 0) disabled title="Primero debe importar el archivo de laboratorio (epidemiología)" @endif>
-                    <i class="fas fa-user-plus mr-1"></i> 3 · Registro manual
+                        @if($totalPacientes === 0) disabled title="Primero importa una de las dos bases" @endif>
+                    <i class="fas fa-user-plus mr-1"></i> Registro manual
                 </button>
             @endif
         </div>
@@ -77,20 +70,26 @@
             </div>
         @endif
 
+        @if(session('resultado_epidemiologia') || session('resultado_proa'))
+            <div class="proc-cell proc-cell--full">
+                @include('seguimiento.partials.resultado-importacion')
+            </div>
+        @endif
+
         {{-- ── Estado de las bases ──────────────────────────────────────── --}}
         <div class="proc-cell proc-cell--half">
             <div class="proc-card proc-card--epi">
                 <div class="proc-card-head">
                     <span class="proc-ico proc-ico--epi"><i class="fas fa-vial"></i></span>
                     <div>
-                        <h3>Base de Epidemiología</h3>
+                        <h3>Base de Microbiología</h3>
                         <p class="proc-card-sub">Pacientes, microorganismos y antibiogramas.</p>
                     </div>
                 </div>
 
                 <div class="proc-stats">
                     <div class="proc-stat">
-                        <span class="proc-stat-num">{{ $totalPacientes }}</span>
+                        <span class="proc-stat-num">{{ $pacientesMicro }}</span>
                         <span class="proc-stat-lbl">Pacientes</span>
                     </div>
                     <div class="proc-stat">
@@ -101,19 +100,20 @@
 
                 @if(($totalPacientes ?? 0) === 0)
                     <p class="proc-hint"><i class="fas fa-info-circle mr-1"></i>
-                        Importa esta base primero: PROA se cruza contra ella.</p>
+                        Todavía no hay pacientes. Se crean con la primera base que importes, microbiología o PROA.</p>
                 @endif
 
                 @can('admin')
                     <div class="proc-card-foot">
                         <form action="{{ route('epidemiologia.vaciar') }}" method="POST" class="form-vaciar"
-                              data-que="Epidemiología"
-                              data-detalle="{{ $totalSeguimientos }} seguimiento(s) y {{ $totalPacientes }} paciente(s)">
+                              data-que="Microbiología"
+                              data-detalle="{{ $totalSeguimientos }} seguimiento(s) y {{ $totalPacientes - $pacientesProa }} paciente(s)"
+                              data-queda="{{ $pacientesProa > 0 ? "Se conservan {$pacientesProa} paciente(s) que tienen PROA." : '' }}">
                             @csrf
                             @method('DELETE')
                             <button type="submit" class="btn btn-sm btn-outline-danger"
                                     @if($totalSeguimientos === 0 && $totalPacientes === 0) disabled title="No hay datos que eliminar" @endif>
-                                <i class="fas fa-trash mr-1"></i> Vaciar epidemiología
+                                <i class="fas fa-trash mr-1"></i> Vaciar microbiología
                             </button>
                         </form>
                     </div>
@@ -127,14 +127,18 @@
                     <span class="proc-ico proc-ico--proa"><i class="fas fa-capsules"></i></span>
                     <div>
                         <h3>Base de PROA</h3>
-                        <p class="proc-card-sub">Antimicrobianos e intervenciones registradas.</p>
+                        <p class="proc-card-sub">Órdenes de antibióticos e intervenciones registradas.</p>
                     </div>
                 </div>
 
                 <div class="proc-stats">
                     <div class="proc-stat">
+                        <span class="proc-stat-num">{{ $pacientesProa }}</span>
+                        <span class="proc-stat-lbl">Pacientes</span>
+                    </div>
+                    <div class="proc-stat">
                         <span class="proc-stat-num">{{ $totalDetallesProa }}</span>
-                        <span class="proc-stat-lbl">Detalles</span>
+                        <span class="proc-stat-lbl">Órdenes</span>
                     </div>
                     <div class="proc-stat">
                         <span class="proc-stat-num">{{ $totalIntervenciones }}</span>
@@ -146,7 +150,8 @@
                     <div class="proc-card-foot">
                         <form action="{{ route('proa.vaciar') }}" method="POST" class="form-vaciar"
                               data-que="PROA"
-                              data-detalle="{{ $totalDetallesProa }} detalle(s) y {{ $totalIntervenciones }} intervención(es)">
+                              data-detalle="{{ $totalDetallesProa }} orden(es) y {{ $totalIntervenciones }} intervención(es)"
+                              data-queda="También se eliminan los pacientes que solo existen por PROA.">
                             @csrf
                             @method('DELETE')
                             <button type="submit" class="btn btn-sm btn-outline-danger"
@@ -174,12 +179,12 @@
                         </div>
                         <button type="button" class="btn btn-outline-primary" style="margin-left:auto;white-space:nowrap;"
                                 data-toggle="modal" data-target="#modalRegistroManual"
-                                @if($totalSeguimientos === 0) disabled title="Primero debe importar el archivo de laboratorio (epidemiología)" @endif>
+                                @if($totalPacientes === 0) disabled title="Primero importa una de las dos bases" @endif>
                             <i class="fas fa-user-plus mr-1"></i> Registrar paciente
                         </button>
                     </div>
-                    @if($totalSeguimientos === 0)
-                        <p class="proc-hint">Primero importa el archivo de laboratorio (paso 1): el registro manual es para completar lo que no traiga.</p>
+                    @if($totalPacientes === 0)
+                        <p class="proc-hint">Primero importa una de las dos bases: el registro manual es para completar lo que no traigan.</p>
                     @endif
                 </div>
             </div>
@@ -222,6 +227,7 @@
                                            class="btn btn-sm btn-outline-primary" title="Ver detalle">
                                             <i class="fas fa-eye"></i>
                                         </a>
+                                        @can('admin')
                                         <form action="{{ route('procedimientos.destroy', $procedimiento->id_procedimiento) }}"
                                               method="POST" class="d-inline form-eliminar">
                                             @csrf
@@ -230,6 +236,7 @@
                                                 <i class="fas fa-trash"></i>
                                             </button>
                                         </form>
+                                        @endcan
                                     </td>
                                 </tr>
                             @empty
@@ -265,142 +272,26 @@
         @include('procedimientos.partials.registro-manual')
     @endif
 
-    {{-- Modal 1: importación de las bases de datos (Epidemiología y PROA / Servinte) --}}
-    <div class="modal fade" id="modalImportarEpidemiologia" tabindex="-1" role="dialog" aria-hidden="true">
+    {{-- Importación de las bases de datos: un solo formulario con las dos fuentes --}}
+    <div class="modal fade" id="modalImportarBases" tabindex="-1" role="dialog" aria-labelledby="modalImportarBasesLabel" aria-hidden="true">
         <div class="modal-dialog" role="document">
             <div class="modal-content">
-                <form action="{{ route('seguimiento.importar.procesar') }}" method="POST" enctype="multipart/form-data">
+                <form action="{{ route('seguimiento.importar.procesar') }}" method="POST" enctype="multipart/form-data" id="form-importar-bases">
                     @csrf
                     <div class="modal-header">
-                        <h5 class="modal-title">
-                            <i class="fas fa-database mr-1"></i> Paso 1 · Importar bases de datos
+                        <h5 class="modal-title" id="modalImportarBasesLabel">
+                            <i class="fas fa-database mr-1"></i> Importar bases de datos
                         </h5>
                         <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
                             <span aria-hidden="true">&times;</span>
                         </button>
                     </div>
                     <div class="modal-body">
-                        <p class="text-muted small">
-                            Aquí se suben las dos bases: <strong>Epidemiología</strong> (pacientes, microorganismos y antibiogramas)
-                            y <strong>PROA / Servinte</strong> (antimicrobianos). Puedes subir las dos juntas o solo una.
-                            Formatos: <strong>.xlsx, .ods, .csv o .txt</strong>.
-                        </p>
-                        <div class="alert alert-info py-2 small">
-                            <i class="fas fa-info-circle mr-1"></i>
-                            Si subes el libro de Excel de la plantilla, el sistema toma automáticamente la hoja
-                            <strong>EPIDEMIOLOGIA</strong> y la hoja <strong>PROA</strong>. Recuerda borrar la fila de ejemplo (amarilla).
-                        </div>
-
-                        <div class="form-group">
-                            {{-- Ya no es obligatorio: los dos archivos se pueden subir
-                                 por separado. Con `required` el navegador bloqueaba el
-                                 envío cuando solo se quería cargar el de Servinte. --}}
-                            <label for="archivo_epidemiologia">Archivo de Epidemiología</label>
-                            <div class="custom-file">
-                                <input type="file"
-                                       class="custom-file-input"
-                                       id="archivo_epidemiologia"
-                                       name="archivo_epidemiologia"
-                                       accept=".txt,.csv,.xlsx,.ods">
-                                <label class="custom-file-label" for="archivo_epidemiologia">Seleccionar archivo...</label>
-                            </div>
-                            <small class="form-text text-muted mt-1">
-                                TXT separado por tabulaciones, CSV, o Excel (hoja EPIDEMIOLOGIA).
-                                De aquí salen los pacientes.
-                            </small>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="archivo_servinte_proc">Archivo PROA / Servinte <small class="text-muted">(opcional)</small></label>
-                            <div class="custom-file">
-                                {{-- Antes era name="archivo_proa" con el TXT de PROA. Ese
-                                     campo ya no lo procesa el importador: los antimicrobianos
-                                     vienen del extracto de Servinte. Sin este cambio el
-                                     archivo se descartaba en silencio y la pantalla decía
-                                     que había salido bien. --}}
-                                <input type="file"
-                                       class="custom-file-input"
-                                       id="archivo_servinte_proc"
-                                       name="archivo_servinte"
-                                       accept=".xlsx,.ods">
-                                <label class="custom-file-label" for="archivo_servinte_proc">Seleccionar archivo...</label>
-                            </div>
-                            <small class="form-text text-muted mt-1">
-                                Extracto de Servinte (Excel con las hojas Grupo1, Grupo2,
-                                CIe10 y MedicaInsumos). Tarda cerca de un minuto.
-                            </small>
-                        </div>
+                        @include('seguimiento.partials.campos-importar', ['prefijo' => 'proc'])
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-primary">
-                            <i class="fas fa-upload mr-1"></i> Procesar archivos
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    {{-- Modal 2: importación de PROA / procedimientos --}}
-    <div class="modal fade" id="modalImportarTxt" tabindex="-1" role="dialog" aria-labelledby="modalImportarTxtLabel" aria-hidden="true">
-        <div class="modal-dialog" role="document">
-            <div class="modal-content">
-                <form action="{{ route('procedimientos.procesar-archivo') }}" method="POST" enctype="multipart/form-data">
-                    @csrf
-                    <div class="modal-header">
-                        <h5 class="modal-title" id="modalImportarTxtLabel">
-                            <i class="fas fa-file-import mr-1"></i> Paso 2 · Importar PROA / procedimientos
-                        </h5>
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
-                            <span aria-hidden="true">&times;</span>
-                        </button>
-                    </div>
-                    <div class="modal-body">
-                        @if(($totalPacientes ?? 0) === 0)
-                            <div class="alert alert-warning">
-                                <i class="fas fa-exclamation-triangle"></i>
-                                Aún no hay pacientes en la base. Importe primero el archivo de epidemiología.
-                            </div>
-                        @endif
-                        <div class="form-group">
-                            <label for="nom_procedimiento">Nombre del procedimiento <span class="text-danger">*</span></label>
-                            <input type="text"
-                                   class="form-control @error('nom_procedimiento') is-invalid @enderror"
-                                   id="nom_procedimiento"
-                                   name="nom_procedimiento"
-                                   placeholder="Ej: Antibióticos agosto 2025"
-                                   value="{{ old('nom_procedimiento') }}"
-                                   @if(($totalPacientes ?? 0) === 0) disabled @endif>
-                            @error('nom_procedimiento')
-                                <span class="text-danger small">{{ $message }}</span>
-                            @enderror
-                        </div>
-                        <div class="form-group">
-                            <label for="archivo_txt">Archivo de datos <span class="text-danger">*</span></label>
-                            <div class="custom-file">
-                                <input type="file"
-                                       class="custom-file-input @error('archivo_txt') is-invalid @enderror"
-                                       id="archivo_txt"
-                                       name="archivo_txt"
-                                       accept=".txt,.sql"
-                                       @if(($totalPacientes ?? 0) === 0) disabled @endif>
-                                <label class="custom-file-label" for="archivo_txt">Seleccionar archivo (.txt o .sql)...</label>
-                            </div>
-                            @error('archivo_txt')
-                                <span class="text-danger small">{{ $message }}</span>
-                            @enderror
-                            <small class="form-text text-muted mt-1">
-                                Formatos soportados: <strong>.txt</strong> (datos separados por <code>|</code>) o <strong>.sql</strong> (sentencias INSERT INTO).
-                            </small>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
-                        <button type="submit"
-                                class="btn btn-primary"
-                                id="btnImportar"
-                                @if(($totalPacientes ?? 0) === 0) disabled @endif>
+                        <button type="submit" class="btn btn-primary" id="btnImportar">
                             <i class="fas fa-upload mr-1"></i> Importar
                         </button>
                     </div>
@@ -628,22 +519,16 @@
     @endif
     <script>
         $(document).ready(function () {
-            // Actualizar el label del input de archivo
-            $('#archivo_txt').on('change', function () {
-                var fileName = $(this).val().split('\\').pop();
-                $(this).next('.custom-file-label').html(fileName || 'Seleccionar archivo (.txt o .sql)...');
+            // Nombre del archivo elegido en cada campo
+            $('#form-importar-bases .custom-file-input').on('change', function () {
+                var nombre = this.files.length ? this.files[0].name : '';
+                $(this).next('.custom-file-label').text(nombre || 'Seleccionar archivo...');
             });
 
-            // Inputs de la importación de epidemiología / PROA
-            $('#archivo_epidemiologia, #archivo_servinte_proc').on('change', function () {
-                var fileName = $(this).val().split('\\').pop();
-                $(this).next('.custom-file-label').html(fileName || 'Seleccionar archivo...');
-            });
-
-            // Mostrar spinner al enviar el formulario de importar
-            $('form[action="{{ route('procedimientos.procesar-archivo') }}"]').on('submit', function () {
+            // Un solo envío: los archivos grandes tardan y el botón se vuelve a pulsar
+            $('#form-importar-bases').on('submit', function () {
                 $('#btnImportar').prop('disabled', true).html(
-                    '<span class="spinner-border spinner-border-sm mr-1" role="status"></span> Procesando...'
+                    '<span class="spinner-border spinner-border-sm mr-1" role="status"></span> Importando...'
                 );
             });
 
@@ -657,6 +542,7 @@
                 Swal.fire({
                     title: '¿Vaciar la base de ' + que + '?',
                     html: 'Se eliminarán <strong>' + detalle + '</strong>.<br>' +
+                          ($(form).data('queda') ? $(form).data('queda') + '<br>' : '') +
                           'Esta acción <strong>no se puede deshacer</strong>.<br><br>' +
                           'Escribe <code>ELIMINAR</code> para confirmar:',
                     icon: 'warning',
@@ -686,7 +572,7 @@
                 var form = this;
                 Swal.fire({
                     title: '¿Eliminar procedimiento?',
-                    text: 'Se eliminarán también todos sus registros de pacientes. Esta acción no se puede deshacer.',
+                    text: 'Se eliminarán también sus órdenes, las intervenciones registradas sobre ellas y los pacientes que solo existen por este archivo. Si otro archivo cargado traía las mismas órdenes, también se van: se recuperan al volver a subirlo, pero sus intervenciones no.',
                     icon: 'warning',
                     showCancelButton: true,
                     confirmButtonColor: '#d33',
@@ -702,7 +588,7 @@
 
             // Si hay errores de validación, reabrir el modal automáticamente
             @if ($errors->any())
-                $('#modalImportarTxt').modal('show');
+                $('#modalImportarBases').modal('show');
             @endif
         });
     </script>

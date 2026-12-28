@@ -12,6 +12,7 @@ use App\Support\TextosServicio;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Concerns\ConTablasDeProa;
 use Tests\TestCase;
 
 /**
@@ -20,6 +21,8 @@ use Tests\TestCase;
  */
 class TextosServicioTest extends TestCase
 {
+    use ConTablasDeProa;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -41,6 +44,8 @@ class TextosServicioTest extends TestCase
             'database/migrations/2026_12_21_000001_create_servicio_grupos_table.php',
             'database/migrations/2026_12_22_000001_add_ubicacion_cruda_to_seguimiento.php',
         ]])->assertSuccessful();
+
+        $this->crearTablasDeProa();
 
         Schema::table('users', function (Blueprint $t) {
             if (! Schema::hasColumn('users', 'rol')) {

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\MaestroPacientes;
 use Illuminate\Database\Eloquent\Model;
 
 class Notificacion extends Model
@@ -47,18 +48,26 @@ class Notificacion extends Model
             return route('registros.index', [], false);
         }
 
+        // El documento puede venir escrito distinto que en la ficha (ceros, puntos).
+        $paciente = MaestroPacientes::porDocumento($documento);
+
         // Servicio (ubicación) más reciente del paciente, para abrir su bloque.
-        $ubicacion = EpidemiologiaRegistro::where('identificador_unico', $documento)
-            ->whereNotNull('ubicacion')
-            ->where('ubicacion', '!=', '')
-            ->orderByDesc('fecha_toma_muestra')
-            ->value('ubicacion');
+        $servicio = $paciente === null ? null
+            : EpidemiologiaRegistro::where('paciente_id', $paciente->id)
+                ->whereNotNull('ubicacion')->where('ubicacion', '!=', '')
+                ->orderByDesc('fecha_toma_muestra')
+                ->value('ubicacion')
+            // Sin muestras, el servicio donde se ordenó su último antibiótico.
+            ?? Procedimiento::where('paciente_id', $paciente->id)->where('es_antimicrobiano', true)
+                ->whereNotNull('Servicio')->where('Servicio', '!=', '')
+                ->orderByDesc('Fec_Sumistro')
+                ->value('Servicio');
 
         // URL RELATIVA (tercer parámetro false): funciona sin importar el host/
         // puerto por el que se acceda (localhost:8003, 192.168.2.151:8003, etc.).
         return route('registros.index', array_filter([
-            'servicio' => $ubicacion,
-            'search'   => $documento,
+            'servicio' => $servicio,
+            'search'   => $paciente?->identificador_unico ?? $documento,
         ]), false);
     }
 
