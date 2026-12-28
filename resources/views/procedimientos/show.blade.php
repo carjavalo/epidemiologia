@@ -69,10 +69,12 @@
                 <!-- Table row -->
                 <div class="row mt-4">
                     <div class="col-12 table-responsive">
+                        {{-- El TXT de antibióticos no trae episodio; los lotes anteriores sí. --}}
+                        @php $conEpisodio = $procedimiento->detalles->contains(fn ($d) => $d->Cod_Episodio !== null); @endphp
                         <table class="table table-striped notranslate">
                             <thead>
                                 <tr class="notranslate">
-                                    <th class="notranslate">Cod_Episodio</th>
+                                    @if($conEpisodio)<th class="notranslate">Cod_Episodio</th>@endif
                                     <th class="notranslate">Num_Ident</th>
                                     <th class="notranslate">F_Ingreso</th>
                                     <th class="notranslate">Servicio</th>
@@ -85,7 +87,7 @@
                             <tbody>
                                 @forelse($procedimiento->detalles as $detalle)
                                     <tr class="notranslate">
-                                        <td>{{ $detalle->Cod_Episodio }}</td>
+                                        @if($conEpisodio)<td>{{ $detalle->Cod_Episodio }}</td>@endif
                                         <td>{{ $detalle->Num_Ident }}</td>
                                         <td>{{ $detalle->F_Ingreso ? $detalle->F_Ingreso->format('Y-m-d H:i:s') : '' }}</td>
                                         <td>{{ $detalle->Servicio }}</td>
@@ -183,13 +185,15 @@
                         <div class="d-flex justify-content-between mt-4">
                             <p class="lead">Notas:</p>
                             <div>
+                                @can('admin')
                                 <form action="{{ route('procedimientos.destroy', $procedimiento->id_procedimiento) }}" method="POST" class="d-inline">
                                     @csrf
                                     @method('DELETE')
-                                    <button type="submit" class="btn btn-danger" onclick="return confirm('¿Está seguro de eliminar este procedimiento? Esta acción también eliminará todos los detalles asociados.')">
+                                    <button type="submit" class="btn btn-danger" onclick="return confirm('¿Está seguro de eliminar este procedimiento? Esta acción también eliminará todas sus órdenes, las intervenciones registradas sobre ellas y los pacientes que solo existen por este archivo. Las intervenciones no se pueden recuperar.')">
                                         <i class="fas fa-trash"></i> Eliminar Procedimiento
                                     </button>
                                 </form>
+                                @endcan
                             </div>
                         </div>
                         <div class="row mt-2">

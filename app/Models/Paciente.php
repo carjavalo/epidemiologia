@@ -25,18 +25,28 @@ class Paciente extends Model
         'asegurador',
         'departamento',
         'municipio',
-        // 'servinte' si el paciente lo creo el extracto de SERVINTE.
+        // De dónde salió: 'servinte', 'proa', o vacío si llegó por microbiología. Los
+        // de 'proa' se borran al quedarse sin órdenes ni muestras (ver MaestroPacientes).
         'origen',
         'servinte_corte',
+        // Fecha de la orden de PROA que dio el asegurador (ver App\Support\MaestroPacientes).
+        'proa_corte',
     ];
 
     protected $casts = [
         'fecha_nacimiento' => 'date',
         'servinte_corte'   => 'date',
+        'proa_corte'       => 'date',
     ];
 
     public function seguimientos()
     {
         return $this->hasMany(EpidemiologiaRegistro::class, 'paciente_id');
+    }
+
+    /** Órdenes de PROA. */
+    public function dosis()
+    {
+        return $this->hasMany(Procedimiento::class, 'paciente_id');
     }
 }

@@ -49,21 +49,27 @@ class Estandarizador
             return [];
         }
 
-        $filas = \Illuminate\Support\Facades\DB::table('seguimiento_microbiologico')
+        $contar = fn (string $tabla, string $columna) => \Illuminate\Support\Facades\DB::table($tabla)
             ->select($columna . ' as texto', \Illuminate\Support\Facades\DB::raw('COUNT(*) as registros'))
             ->whereNotNull($columna)
             ->where($columna, '<>', '')
             ->groupBy($columna)
-            ->orderByDesc('registros')
             ->get();
+
+        $filas = $contar('seguimiento_microbiologico', $columna);
+        if ($catalogo === self::SERVICIO) {
+            // Los servicios también llegan como sala de las órdenes de PROA.
+            $filas = $filas->concat($contar('deta_procedimientos', 'Servicio'));
+        }
 
         $sinMapear = [];
 
         foreach ($filas as $fila) {
             if (static::estandarizar($catalogo, $fila->texto) === null) {
-                $sinMapear[(string) $fila->texto] = (int) $fila->registros;
+                $sinMapear[(string) $fila->texto] = ($sinMapear[(string) $fila->texto] ?? 0) + (int) $fila->registros;
             }
         }
+        arsort($sinMapear);
 
         return $sinMapear;
     }

@@ -3,11 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Actividad;
-use App\Models\EncabezadoProcedimiento;
 use App\Models\EpidemiologiaRegistro;
-use App\Models\Paciente;
-use App\Models\Procedimiento;
+use App\Support\AlertasProa;
+use App\Support\ArchivoProaTxt;
+use App\Support\CruceFechas;
 use App\Support\Estandarizador;
+use App\Support\ImportadorProaTxt;
+use App\Support\MaestroPacientes;
+use App\Support\ReflejoProa;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -17,13 +20,7 @@ class SeguimientoMicrobiologicoController extends Controller
 {
     public function formularioImportacion()
     {
-        return view('seguimiento.importar', [
-            // El extracto de Servinte se cruza con los pacientes por documento,
-            // así que si todavía no hay pacientes no tiene con qué cruzar: su
-            // cargador se muestra deshabilitado hasta que se importe
-            // microbiología, que es de donde salen los pacientes.
-            'hayPacientes' => Paciente::exists(),
-        ]);
+        return view('seguimiento.importar');
     }
 
     /** Extensiones aceptadas para los archivos de importación. */
@@ -217,141 +214,162 @@ class SeguimientoMicrobiologicoController extends Controller
         };
     }
 
-    /**
-     * Lo que SERVINTE aportó al bloque de epidemiología. Lo llena
-     * procesarServinte() y lo lee importar() para mostrarlo en la tarjeta.
-     *
-     * @var array<string,mixed>|null
-     */
-    private ?array $epidemiologiaServinte = null;
+    // ── EXCEL DE SERVINTE COMO FUENTE DE PROA: DESACTIVADO ─────────────────
+    // PROA se importa del TXT de antibióticos (ver App\Support\ImportadorProaTxt).
+    // Para volver a usar el Excel:
+    //   1. Quitar los comentarios de los bloques marcados «EXCEL DE SERVINTE» en
+    //      este archivo y en resources/views/seguimiento/importar.blade.php.
+    //   2. El campo archivo_servinte de esa vista no se deja ahí: se pasa a
+    //      resources/views/seguimiento/partials/campos-importar.blade.php, que la
+    //      vista ya incluye. Dos campos con el mismo nombre se pisan.
+    //   3. La regla de archivo_epidemiologia queda en
+    //      required_without_all:archivo_proa,archivo_servinte, y su mensaje en la
+    //      clave archivo_epidemiologia.required_without_all.
+    //
+    // /**
+    //  * Lo que SERVINTE aportó al bloque de epidemiología. Lo llena
+    //  * procesarServinte() y lo lee importar() para mostrarlo en la tarjeta.
+    //  *
+    //  * @var array<string,mixed>|null
+    //  */
+    // private ?array $epidemiologiaServinte = null;
+    //
+    // /**
+    //  * Carga el extracto crudo de SERVINTE y proyecta sus antimicrobianos sobre
+    //  * deta_procedimientos, que es la tabla del bloque PROA.
+    //  *
+    //  * Usa el mismo código que el comando `servintec:importar`, para que consola
+    //  * y página no se separen. Devuelve el resultado con la MISMA forma que
+    //  * tenía la importación de PROA, así que la tarjeta de PROA lo muestra sin
+    //  * cambios: no hay bloque nuevo, son los mismos campos con otra fuente.
+    //  *
+    //  * Nunca lanza excepción: si algo falla lo devuelve en 'error'. Importa
+    //  * porque APP_DEBUG está activo y una excepción suelta le pintaría al
+    //  * personal clínico un volcado técnico con datos de conexión.
+    //  *
+    //  * @return array<string,mixed>
+    //  */
+    // private function procesarServinte(\Illuminate\Http\UploadedFile $archivo): array
+    // {
+    //     $vacio = [
+    //         'procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0,
+    //         'omitidos' => 0, 'avisos' => [],
+    //         // Las que lee hoy importar() y la tarjeta de resultados.
+    //         'lineas' => 0, 'repetidas' => 0, 'unidas' => 0, 'omitidas' => 0,
+    //         'pacientes' => [], 'nuevas' => [], 'pacientesCreados' => 0,
+    //         'desde' => null, 'hasta' => null,
+    //     ];
+    //     $ruta = null;
+    //
+    //     try {
+    //         // Se guarda en disco antes de leerlo: el temporal de PHP puede
+    //         // desaparecer y el importador necesita una ruta estable para
+    //         // recorrer las cuatro hojas.
+    //         $relativa = $archivo->store('servintec');
+    //         $ruta = \Illuminate\Support\Facades\Storage::path($relativa);
+    //
+    //         // Se pasa el nombre con el que la persona subió el archivo: $ruta
+    //         // apunta a un temporal con nombre generado, y la bitácora quedaría
+    //         // sin rastro de qué archivo produjo el cargue.
+    //         $carga = (new \App\Support\ImportadorServintec())->importar(
+    //             $ruta, [], false, 0, $archivo->getClientOriginalName()
+    //         );
+    //
+    //         if (! $carga['ok']) {
+    //             Log::error('Importando Servinte: '.$carga['error']);
+    //
+    //             return array_merge($vacio, [
+    //                 'error'  => $carga['error'],
+    //                 'avisos' => $carga['avisos'],
+    //             ]);
+    //         }
+    //
+    //         // Si no se reconoció NINGUNA hoja, el archivo no es el extracto de
+    //         // Servinte: lo más probable es que se subiera en el campo
+    //         // equivocado. El importador no lo considera un error (una hoja
+    //         // ausente es normal), pero aquí sí hay que pararlo: si no, el
+    //         // usuario vería "procesado correctamente" sobre un archivo que no
+    //         // aportó nada.
+    //         if (($carga['totales']['filas'] ?? 0) === 0) {
+    //             return array_merge($vacio, [
+    //                 'error'  => 'El archivo no parece el extracto de Servinte: no se reconoció '
+    //                             .'ninguna de sus hojas (se esperan Grupo1, Grupo2, CIe10 y '
+    //                             .'MedicaInsumos). Revisa que no lo hayas subido en el campo equivocado.',
+    //                 'avisos' => $carga['avisos'],
+    //             ]);
+    //         }
+    //
+    //         // Las órdenes de medicamento se vuelven filas de
+    //         // deta_procedimientos, una por administración, igual que antes.
+    //         $proa = \App\Support\ProyeccionServinte::proyectarProa($carga['carga_id']);
+    //
+    //         // El extracto es el proveedor de los datos complementarios del
+    //         // paciente: historia clínica, tipo de documento, sexo, nacimiento,
+    //         // asegurador y procedencia van al maestro de pacientes (y se crean
+    //         // los pacientes que no existían), y de ahí a sus muestras.
+    //         $complementos = \App\Support\ComplementosServinte::aplicar();
+    //
+    //         // Y el bloque de epidemiología recibe lo que depende de la
+    //         // atención: servicio, fecha de ingreso y diagnóstico de ingreso.
+    //         // La microbiología no viene en el extracto: sigue siendo de Epicenter.
+    //         $this->epidemiologiaServinte = \App\Support\ProyeccionServinte::proyectarEpidemiologia();
+    //         $this->epidemiologiaServinte['complementos'] = $complementos;
+    //         $this->epidemiologiaServinte['avisos'] = array_merge(
+    //             $complementos['avisos'],
+    //             $this->epidemiologiaServinte['avisos']
+    //         );
+    //
+    //         return array_merge($vacio, [
+    //             'omitidas'     => $proa['omitidos'],
+    //             'desde'        => $carga['corte_desde'],
+    //             'hasta'        => $carga['corte_hasta'],
+    //             'procesados'   => $proa['procesados'],
+    //             'actualizados' => $proa['actualizados'],
+    //             'sinPaciente'  => $proa['sinPaciente'],
+    //             'omitidos'     => $proa['omitidos'],
+    //             // El periodo se muestra junto al título de la tarjeta PROA.
+    //             'corte_desde'  => $carga['corte_desde'],
+    //             'corte_hasta'  => $carga['corte_hasta'],
+    //             'avisos'       => array_merge($carga['avisos'], $proa['avisos']),
+    //         ]);
+    //     } catch (\Throwable $e) {
+    //         Log::error('Error importando Servinte: '.$e->getMessage());
+    //         Log::error($e->getTraceAsString());
+    //
+    //         return array_merge($vacio, ['error' => $e->getMessage()]);
+    //     } finally {
+    //         // La ruta queda anotada en servintec_cargas como referencia, pero
+    //         // no hace falta guardar 10 MB por cada cargue.
+    //         if ($ruta !== null && is_file($ruta)) {
+    //             @unlink($ruta);
+    //         }
+    //     }
+    // }
+    // ── fin EXCEL DE SERVINTE ──────────────────────────────────────────────
 
     /**
-     * Carga el extracto crudo de SERVINTE y proyecta sus antimicrobianos sobre
-     * deta_procedimientos, que es la tabla del bloque PROA.
+     * Importa microbiología, PROA o las dos. Ninguna depende de la otra: el
+     * paciente se crea con el primer archivo que lo traiga y el otro lo completa
+     * (ver MaestroPacientes). Al terminar se cruzan por fecha (ver CruceFechas).
      *
-     * Usa el mismo código que el comando `servintec:importar`, para que consola
-     * y página no se separen. Devuelve el resultado con la MISMA forma que
-     * tenía la importación de PROA, así que la tarjeta de PROA lo muestra sin
-     * cambios: no hay bloque nuevo, son los mismos campos con otra fuente.
-     *
-     * Nunca lanza excepción: si algo falla lo devuelve en 'error'. Importa
-     * porque APP_DEBUG está activo y una excepción suelta le pintaría al
-     * personal clínico un volcado técnico con datos de conexión.
-     *
-     * @return array<string,mixed>
+     * Cada archivo se guarda completo o no se guarda, y si uno falla el otro
+     * no se pierde.
      */
-    private function procesarServinte(\Illuminate\Http\UploadedFile $archivo): array
-    {
-        $vacio = [
-            'procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0,
-            'omitidos' => 0, 'avisos' => [],
-        ];
-        $ruta = null;
-
-        try {
-            // Se guarda en disco antes de leerlo: el temporal de PHP puede
-            // desaparecer y el importador necesita una ruta estable para
-            // recorrer las cuatro hojas.
-            $relativa = $archivo->store('servintec');
-            $ruta = \Illuminate\Support\Facades\Storage::path($relativa);
-
-            // Se pasa el nombre con el que la persona subió el archivo: $ruta
-            // apunta a un temporal con nombre generado, y la bitácora quedaría
-            // sin rastro de qué archivo produjo el cargue.
-            $carga = (new \App\Support\ImportadorServintec())->importar(
-                $ruta, [], false, 0, $archivo->getClientOriginalName()
-            );
-
-            if (! $carga['ok']) {
-                Log::error('Importando Servinte: '.$carga['error']);
-
-                return array_merge($vacio, [
-                    'error'  => $carga['error'],
-                    'avisos' => $carga['avisos'],
-                ]);
-            }
-
-            // Si no se reconoció NINGUNA hoja, el archivo no es el extracto de
-            // Servinte: lo más probable es que se subiera en el campo
-            // equivocado. El importador no lo considera un error (una hoja
-            // ausente es normal), pero aquí sí hay que pararlo: si no, el
-            // usuario vería "procesado correctamente" sobre un archivo que no
-            // aportó nada.
-            if (($carga['totales']['filas'] ?? 0) === 0) {
-                return array_merge($vacio, [
-                    'error'  => 'El archivo no parece el extracto de Servinte: no se reconoció '
-                                .'ninguna de sus hojas (se esperan Grupo1, Grupo2, CIe10 y '
-                                .'MedicaInsumos). Revisa que no lo hayas subido en el campo equivocado.',
-                    'avisos' => $carga['avisos'],
-                ]);
-            }
-
-            // Las órdenes de medicamento se vuelven filas de
-            // deta_procedimientos, una por administración, igual que antes.
-            $proa = \App\Support\ProyeccionServinte::proyectarProa($carga['carga_id']);
-
-            // El extracto es el proveedor de los datos complementarios del
-            // paciente: historia clínica, tipo de documento, sexo, nacimiento,
-            // asegurador y procedencia van al maestro de pacientes (y se crean
-            // los pacientes que no existían), y de ahí a sus muestras.
-            $complementos = \App\Support\ComplementosServinte::aplicar();
-
-            // Y el bloque de epidemiología recibe lo que depende de la
-            // atención: servicio, fecha de ingreso y diagnóstico de ingreso.
-            // La microbiología no viene en el extracto: sigue siendo de Epicenter.
-            $this->epidemiologiaServinte = \App\Support\ProyeccionServinte::proyectarEpidemiologia();
-            $this->epidemiologiaServinte['complementos'] = $complementos;
-            $this->epidemiologiaServinte['avisos'] = array_merge(
-                $complementos['avisos'],
-                $this->epidemiologiaServinte['avisos']
-            );
-
-            return [
-                'procesados'   => $proa['procesados'],
-                'actualizados' => $proa['actualizados'],
-                'sinPaciente'  => $proa['sinPaciente'],
-                'omitidos'     => $proa['omitidos'],
-                // El periodo se muestra junto al título de la tarjeta PROA.
-                'corte_desde'  => $carga['corte_desde'],
-                'corte_hasta'  => $carga['corte_hasta'],
-                'avisos'       => array_merge($carga['avisos'], $proa['avisos']),
-            ];
-        } catch (\Throwable $e) {
-            Log::error('Error importando Servinte: '.$e->getMessage());
-            Log::error($e->getTraceAsString());
-
-            return array_merge($vacio, ['error' => $e->getMessage()]);
-        } finally {
-            // La ruta queda anotada en servintec_cargas como referencia, pero
-            // no hace falta guardar 10 MB por cada cargue.
-            if ($ruta !== null && is_file($ruta)) {
-                @unlink($ruta);
-            }
-        }
-    }
-
     public function importar(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            // Los dos son opcionales POR SEPARADO, pero hay que mandar al menos
-            // uno. Antes epidemiología era obligatorio, y eso forzaba a subir
-            // los dos archivos en el mismo envío: juntos pasan de los 40 MB de
-            // post_max_size y el servidor rechaza la petición entera.
-            'archivo_epidemiologia' => ['required_without:archivo_servinte', 'nullable', 'file', $this->reglaExtension()],
-            // Reemplaza al TXT de PROA: esos datos ahora vienen del extracto de
-            // SERVINTE y llenan los mismos campos del bloque PROA. Es el que más
-            // pesa (unos 10 MB) y el que más tarda, así que se procesa aparte,
-            // después de confirmar la importación de epidemiología.
-            'archivo_servinte' => ['nullable', 'file', $this->reglaExtension()],
+            'archivo_epidemiologia' => ['required_without:archivo_proa', 'nullable', 'file', $this->reglaExtension()],
+            'archivo_proa'          => ['nullable', 'file', $this->reglaExtension(['txt'])],
+            // EXCEL DE SERVINTE (desactivado):
+            // 'archivo_servinte' => ['nullable', 'file', $this->reglaExtension()],
         ], [
-            // El mensaje por defecto sale en inglés y nombrando los campos del
-            // formulario; este le dice a la persona qué tiene que hacer.
-            'archivo_epidemiologia.required_without' =>
-                'Selecciona al menos un archivo: el de epidemiología, el de Servinte, o los dos.',
+            'archivo_epidemiologia.required_without' => 'Selecciona al menos un archivo: el de microbiología, el de PROA, o los dos.',
+            'archivo_epidemiologia.uploaded'         => 'El archivo de microbiología no se pudo subir. Puede ser más grande de lo que permite el servidor.',
+            'archivo_proa.uploaded'                  => 'El archivo de PROA no se pudo subir. Puede ser más grande de lo que permite el servidor.',
         ]);
 
         if ($validator->fails()) {
-            return redirect()->back()->withErrors($validator)->withInput();
+            return redirect()->back()->withErrors($validator);
         }
 
         // Una importación completa procesa miles de filas y supera de largo el
@@ -359,106 +377,196 @@ class SeguimientoMicrobiologicoController extends Controller
         @set_time_limit(0);
         @ini_set('memory_limit', '1024M');
 
-        DB::beginTransaction();
+        $micro = $request->file('archivo_epidemiologia');
+        $proa  = $request->file('archivo_proa');
 
-        try {
-            $resultadoEpidemiologia = ['procesados' => 0, 'pacientesCreados' => 0,
-                                       'seguimientosCreados' => 0, 'omitidos' => 0, 'avisos' => []];
+        // Los dos archivos se revisan antes de guardar nada: uno puesto en el
+        // campo del otro crearía pacientes con los datos corridos de columna.
+        $errores = [];
+        $filasMicro = [];
+        $textoProa = '';
 
-            if ($request->hasFile('archivo_epidemiologia')) {
+        if ($micro) {
+            try {
                 // En un libro de Excel se busca la hoja por nombre; si no existe, se usa la primera.
-                $filasEpidemiologia = $this->leerFilas($request->file('archivo_epidemiologia'), 'EPIDEMIOLOGIA');
-                $resultadoEpidemiologia = $this->procesarEpidemiologia($filasEpidemiologia);
+                $filasMicro = $this->leerFilas($micro, 'EPIDEMIOLOGIA');
+                if (! $this->pareceMicrobiologia($filasMicro)) {
+                    $errores['archivo_epidemiologia'] = ArchivoProaTxt::reconoce((string) file_get_contents($micro->getRealPath()))
+                        ? 'Ese archivo es el de PROA. Súbelo en el campo PROA.'
+                        : 'Ese archivo no parece el de microbiología: no se encontraron sus columnas (documento, fecha de toma, microorganismo).';
+                }
+            } catch (\Throwable $e) {
+                Log::error('No se pudo leer el archivo de microbiología: ' . $e->getMessage());
+                $errores['archivo_epidemiologia'] = 'El archivo de microbiología no se pudo abrir. Revisa que no esté dañado.';
             }
+        }
 
-            // El bloque PROA ya no se alimenta del TXT de PROA sino del extracto
-            // de SERVINTE, que se procesa después del commit (ver más abajo).
-            $resultadoProa = ['procesados' => 0, 'actualizados' => 0, 'sinPaciente' => 0, 'omitidos' => 0, 'avisos' => []];
-
-            DB::commit();
-
-            // ── SERVINTE, después del commit y a propósito ─────────────────
-            // El extracto crudo son ~120.000 filas. Si entrara en la
-            // transacción de arriba, la base quedaría bloqueada durante todo
-            // el cargue y un fallo en la última hoja revertiría la importación
-            // de epidemiología que ya terminó bien. Por eso va aparte: sus
-            // tablas usan upsert contra su llave única, así que repetir el
-            // cargue es seguro y no duplica nada.
-            //
-            // El resultado alimenta la tarjeta PROA: no hay bloque nuevo,
-            // porque son los mismos campos de siempre con otra fuente.
-            $falloServinte = null;
-
-            if ($request->hasFile('archivo_servinte')) {
-                $resultadoProa = $this->procesarServinte($request->file('archivo_servinte'));
-                $falloServinte = $resultadoProa['error'] ?? null;
+        if ($proa) {
+            $textoProa = (string) file_get_contents($proa->getRealPath());
+            if (! ArchivoProaTxt::reconoce($textoProa)) {
+                $errores['archivo_proa'] = 'Ese archivo no es el .txt de antibióticos del hospital: no tiene su forma (20 campos separados por «|»).';
             }
+        }
 
-            // Lo que Servinte aportó al bloque de epidemiología se muestra en
-            // su propia tarjeta, junto a lo que trajo el archivo de Epicenter.
-            if ($this->epidemiologiaServinte !== null) {
-                $resultadoEpidemiologia['servinte'] = $this->epidemiologiaServinte;
-                $resultadoEpidemiologia['avisos'] = array_merge(
-                    $resultadoEpidemiologia['avisos'] ?? [],
-                    $this->epidemiologiaServinte['avisos']
-                );
+        if ($errores) {
+            return redirect()->back()->withErrors($errores + ['importacion' => 'No se importó nada.']);
+        }
+
+        $resultadoEpidemiologia = null;
+        $resultadoProa = null;
+        $fallos = [];
+
+        if ($micro) {
+            try {
+                $resultadoEpidemiologia = DB::transaction(fn () => $this->procesarEpidemiologia($filasMicro), ImportadorProaTxt::INTENTOS);
+            } catch (\Throwable $e) {
+                $fallos[] = $this->falloDeArchivo('microbiología', $e);
             }
+        }
 
-            // Filas que se omitieron o recortaron: se informan sin bloquear la
-            // importación, indicando de qué archivo viene cada una.
-            $avisos = array_merge(
-                array_map(fn ($a) => 'Epidemiología · ' . $a, $resultadoEpidemiologia['avisos'] ?? []),
-                array_map(fn ($a) => 'PROA · ' . $a, $resultadoProa['avisos'] ?? [])
-            );
+        if ($proa) {
+            try {
+                $resultadoProa = ImportadorProaTxt::importar($textoProa, $proa->getClientOriginalName());
+            } catch (\Throwable $e) {
+                $fallos[] = $this->falloDeArchivo('PROA', $e);
+            }
+        }
 
-            // Trazabilidad: registrar la importación
-            $epiProc  = $resultadoEpidemiologia['procesados'] ?? 0;
-            $proaProc = $resultadoProa['procesados'] ?? 0;
+        // EXCEL DE SERVINTE (desactivado). Iba después de guardar lo demás porque
+        // son unas 120.000 filas y dejaba la base bloqueada durante el cargue:
+        //
+        // if ($request->hasFile('archivo_servinte')) {
+        //     $servinte = $this->procesarServinte($request->file('archivo_servinte'));
+        //     if (isset($servinte['error'])) {
+        //         $fallos[] = 'El extracto de Servinte no se pudo importar: ' . $servinte['error'];
+        //     } else {
+        //         // Sumado a lo del TXT, si vino en el mismo envío.
+        //         foreach ($resultadoProa ?? [] as $clave => $valor) {
+        //             $otro = $servinte[$clave] ?? null;
+        //             $servinte[$clave] = match (true) {
+        //                 is_array($valor)   => array_merge($otro ?? [], $valor),
+        //                 is_int($valor)     => ($otro ?? 0) + $valor,
+        //                 $clave === 'desde' => min(array_filter([$otro, $valor]) ?: [null]),
+        //                 default            => max($otro, $valor),
+        //             };
+        //         }
+        //         $resultadoProa = $servinte;
+        //     }
+        //     if ($this->epidemiologiaServinte !== null) {
+        //         $resultadoEpidemiologia ??= ['procesados' => 0, 'pacientesCreados' => 0,
+        //             'seguimientosCreados' => 0, 'omitidos' => 0, 'avisos' => []];
+        //         $resultadoEpidemiologia['servinte'] = $this->epidemiologiaServinte;
+        //         $resultadoEpidemiologia['avisos'] = array_merge(
+        //             $resultadoEpidemiologia['avisos'], $this->epidemiologiaServinte['avisos']
+        //         );
+        //     }
+        // }
+
+        $cruce = null;
+        $cursosNuevos = 0;
+
+        if ($resultadoEpidemiologia || $resultadoProa) {
+            try {
+                $cruce = $this->cruzarBases(array_merge(
+                    $resultadoEpidemiologia['pacientes'] ?? [], $resultadoProa['pacientes'] ?? []
+                ));
+                $cursosNuevos = AlertasProa::avisarCursosNuevos($resultadoProa['nuevas'] ?? []);
+            } catch (\Throwable $e) {
+                Log::error('Cruce de PROA y microbiología: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+                $fallos[] = 'Los archivos se guardaron, pero no se pudieron cruzar. Vuelve a subir cualquiera de los dos para repetir el cruce.';
+            }
+        }
+
+        // Los ids solo servían para el cruce: no van a la sesión.
+        unset($resultadoEpidemiologia['pacientes'], $resultadoProa['nuevas']);
+        if ($resultadoProa) {
+            $resultadoProa['pacientes'] = count($resultadoProa['pacientes']);
+        }
+
+        // Filas que se omitieron o recortaron: se informan sin bloquear la
+        // importación, indicando de qué archivo viene cada una.
+        $avisos = array_merge(
+            array_map(fn ($a) => 'Microbiología · ' . $a, $resultadoEpidemiologia['avisos'] ?? []),
+            array_map(fn ($a) => 'PROA · ' . $a, $resultadoProa['avisos'] ?? [])
+        );
+
+        if ($resultadoEpidemiologia || $resultadoProa) {
             Actividad::registrar([
                 'tipo'        => 'importacion',
                 'accion'      => 'importar',
-                // El campo se llama archivo_servinte desde que PROA dejó de
-                // cargarse por su TXT. Con el nombre viejo esta condición era
-                // siempre falsa y la bitácora no registraba ningún cargue de
-                // PROA: se perdía el rastro de qué importación metió las dosis.
-                'descripcion' => "Importó archivos de seguimiento microbiológico (epidemiología: {$epiProc} registro(s)"
-                                 . ($request->hasFile('archivo_servinte')
-                                     ? ", PROA desde Servinte: {$proaProc} orden(es)"
-                                       . (isset($resultadoProa['corte_desde'])
-                                           ? " del {$resultadoProa['corte_desde']} al {$resultadoProa['corte_hasta']}"
-                                           : '')
-                                     : '') . ').',
+                'descripcion' => mb_substr('Importó ' . implode(' y ', array_filter([
+                    $resultadoEpidemiologia ? "microbiología ({$resultadoEpidemiologia['procesados']} registro(s))" : null,
+                    $resultadoProa ? 'PROA ' . ImportadorProaTxt::periodo($resultadoProa['desde'], $resultadoProa['hasta'])
+                        . " ({$resultadoProa['procesados']} orden(es) nueva(s), {$resultadoProa['repetidas']} ya estaban)" : null,
+                ])) . '.', 0, 500),
             ]);
-
-            $mensaje = 'Archivos procesados correctamente.';
-            if ($avisos) {
-                $mensaje = 'Archivos procesados con ' . count($avisos) . ' advertencia(s). Revisa el detalle abajo.';
-            }
-            $cursosNuevos = $resultadoProa['cursosNuevos'] ?? 0;
-            if ($cursosNuevos > 0) {
-                $mensaje .= ' Se detectaron ' . $cursosNuevos . ' curso(s) nuevo(s) de antibiótico (ver la campana de notificaciones).';
-            }
-
-            // Si Servinte falló, la importación de epidemiología ya se guardó:
-            // no se pierde nada, pero hay que decirlo claro en vez de dar un
-            // "procesado correctamente".
-            if ($falloServinte !== null) {
-                $mensaje = 'Epidemiología se procesó bien, pero el extracto de Servinte falló: '
-                    . $falloServinte;
-            }
-
-            return redirect()->back()
-                ->with($falloServinte !== null ? 'error' : 'success', $mensaje)
-                ->with('resultado_epidemiologia', $resultadoEpidemiologia)
-                ->with('resultado_proa', $resultadoProa)
-                ->with('avisos_importacion', $avisos);
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            Log::error('Error importando seguimiento microbiologico: '.$e->getMessage());
-            Log::error($e->getTraceAsString());
-
-            return redirect()->back()->with('error', 'Error al procesar archivos: '.$e->getMessage())->withInput();
         }
+
+        $mensaje = $avisos
+            ? 'Importación terminada con ' . count($avisos) . ' advertencia(s). Revisa el detalle.'
+            : 'Importación terminada.';
+        if ($cursosNuevos > 0) {
+            $mensaje .= " Se detectaron {$cursosNuevos} curso(s) nuevo(s) de antibiótico: están en la campana de notificaciones.";
+        }
+
+        return redirect()->back()
+            ->with($fallos ? 'error' : 'success', $fallos ? implode(' ', $fallos) : $mensaje)
+            ->with('resultado_epidemiologia', $resultadoEpidemiologia)
+            ->with('resultado_proa', $resultadoProa)
+            ->with('resultado_cruce', $cruce)
+            ->with('avisos_importacion', $avisos);
+    }
+
+    /**
+     * Une lo que acaba de entrar con lo que ya había de esos pacientes. Corre
+     * igual después de cualquiera de los dos archivos, por eso el resultado es
+     * el mismo sin importar cuál se subió primero.
+     *
+     * @param  int[]  $pacientes
+     * @return array{completadas: int, relacionadas: int, pacientes: int}
+     */
+    private function cruzarBases(array $pacientes): array
+    {
+        return DB::transaction(function () use ($pacientes) {
+            MaestroPacientes::vincularDosis();
+            $cruce = CruceFechas::completarMuestras($pacientes);
+            ReflejoProa::dePacientes($pacientes);
+
+            return $cruce;
+        });
+    }
+
+    private function falloDeArchivo(string $cual, \Throwable $e): string
+    {
+        Log::error("Error importando {$cual}: " . $e->getMessage() . "\n" . $e->getTraceAsString());
+
+        return "El archivo de {$cual} no se pudo importar y no se guardó nada de él. El detalle quedó en el registro del sistema.";
+    }
+
+    /**
+     * ¿Las filas son del archivo del laboratorio? Lo es si trae sus títulos; sin
+     * títulos, si donde va el documento y la fecha de toma hay eso.
+     */
+    private function pareceMicrobiologia(array $filas): bool
+    {
+        $filas = array_values(array_filter($filas, fn ($f) => ! $this->filaVacia($f)));
+        if ($filas === []) {
+            return false;
+        }
+
+        if ($this->esEncabezado($filas[0])) {
+            $mapa = $this->mapaColumnas($filas[0]);
+            if (isset($mapa['identificador_unico'])) {
+                return isset($mapa['microorganismo']) || isset($mapa['n_reporte']) || isset($mapa['fecha_toma_muestra']);
+            }
+            array_shift($filas);
+        }
+
+        $muestra = array_slice($filas, 0, 20);
+        $validas = array_filter($muestra, fn ($f) => filled($f[1] ?? null)
+            && preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}/', (string) ($f[9] ?? '')) === 1);
+
+        return count($validas) * 2 >= max(1, count($muestra));
     }
 
     /**
@@ -813,10 +921,10 @@ class SeguimientoMicrobiologicoController extends Controller
     private function procesarEpidemiologia(array $filas): array
     {
         $procesados = 0;
-        $pacientesCreados = 0;
         $seguimientosCreados = 0;
         $omitidos = 0;
         $avisos = [];          // Filas descartadas, para informar al usuario.
+        $maestro = new MaestroPacientes();
         $cachePacientes = [];  // identificador_unico => Paciente, para no repetir consultas.
 
         // Si la primera fila es un encabezado, mapear las columnas por nombre.
@@ -959,37 +1067,7 @@ class SeguimientoMicrobiologicoController extends Controller
             if (isset($cachePacientes[$clavePaciente])) {
                 $paciente = $cachePacientes[$clavePaciente];
             } else {
-                // No pisar con vacío (misma regla que la guarda de más abajo,
-                // pero sobre el maestro de pacientes).
-                //
-                // Antes esto era un updateOrCreate que escribía siempre, y por
-                // eso el campo de historia clínica aparecía vacío en la
-                // cabecera: la plantilla oficial que usa el laboratorio titula
-                // esa columna "Codigo paciente (HC)", un encabezado que no
-                // estaba en MAPA_EPI, así que el valor llegaba en null y el
-                // updateOrCreate BORRABA lo que ya hubiera. Ahora un dato
-                // ausente conserva lo que exista, que es sobre todo lo que
-                // recupera SERVINTE.
-                $paciente = Paciente::firstOrNew(
-                    ['identificador_unico' => $datos['identificador_unico']]
-                );
-
-                foreach (['nombre', 'id_historia', 'codigo_lis', 'fecha_nacimiento', 'sexo'] as $campo) {
-                    $valor = $datos[$campo] ?? null;
-
-                    if (($valor === null || $valor === '') && filled($paciente->{$campo})) {
-                        continue;
-                    }
-
-                    $paciente->{$campo} = $valor;
-                }
-
-                $paciente->save();
-
-                if ($paciente->wasRecentlyCreated) {
-                    $pacientesCreados++;
-                }
-
+                $paciente = $maestro->desdeMicrobiologia($datos);
                 $cachePacientes[$clavePaciente] = $paciente;
             }
 
@@ -1035,6 +1113,9 @@ class SeguimientoMicrobiologicoController extends Controller
             $procesados++;
 
             } catch (\Throwable $e) {
+                if (ImportadorProaTxt::esBloqueo($e)) {
+                    throw $e;
+                }
                 $omitidos++;
                 // Si el archivo trae encabezados se usa el mapa real; si no, las posiciones fijas.
                 $avisos[] = 'Fila ' . ($numeroFila + 1) . ' — ' . $quien . ': '
@@ -1043,375 +1124,15 @@ class SeguimientoMicrobiologicoController extends Controller
             }
         }
 
-        return compact('procesados', 'pacientesCreados', 'seguimientosCreados', 'omitidos', 'avisos');
+        return [
+            'procesados'          => $procesados,
+            'pacientesCreados'    => $maestro->creados(),
+            'seguimientosCreados' => $seguimientosCreados,
+            'omitidos'            => $omitidos,
+            'pacientes'           => array_values(array_unique(array_map(fn ($p) => $p->id, $cachePacientes))),
+            'avisos'              => array_merge($avisos, $maestro->avisos()),
+        ];
     }
-
-    private function procesarProa(array $filas): array
-    {
-        $procesados = 0;
-        $actualizados = 0;
-        $sinPaciente = 0;
-        $omitidos = 0;
-        $avisos = [];          // Filas recortadas o descartadas, para informar al usuario.
-        $cachePacientes = [];  // documento|historia => Paciente|null
-        $cacheRegistros = [];  // paciente_id => EpidemiologiaRegistro
-        $nuevas = [];          // dosis creadas en esta importación (para detectar cursos nuevos)
-
-        // Encabezado para agrupar los detalles de esta importación.
-        $encabezado = EncabezadoProcedimiento::create([
-            'fecha_procedimiento' => now(),
-            'Nom_procedimiento'   => 'Importación PROA ' . now()->format('Y-m-d H:i:s'),
-        ]);
-
-        $boolSi = function ($v) {
-            if ($v === null) {
-                return null;
-            }
-            return in_array(mb_strtolower(trim((string) $v)), ['si', 'sí', '1', 'true', 'x', 'yes'], true);
-        };
-
-        // La fecha que se muestra en el bloque (Fec_Sumistro) sale de la columna
-        // "Fecha inicio antibiótico" del Excel (columna W). La columna que el
-        // formato esperaba ("Fecha hora suministro", T) viene vacía. Se localiza
-        // por NOMBRE en el encabezado para no depender de la posición; si no
-        // aparece, se usa la columna W (índice 22).
-        $filas = array_values($filas);
-        $idxFechaInicio = null;
-        if (!empty($filas)) {
-            foreach ((array) $filas[0] as $i => $titulo) {
-                if (str_contains($this->normalizarTexto((string) $titulo), 'FECHA INICIO ANTIBIOTICO')) {
-                    $idxFechaInicio = (int) $i;
-                    break;
-                }
-            }
-        }
-        if ($idxFechaInicio === null) {
-            $idxFechaInicio = 22; // columna W (0-indexada)
-        }
-
-        foreach ($filas as $numeroFila => $campos) {
-            $campos = $this->padFila($campos, max(48, $idxFechaInicio + 1));
-
-            if ($this->filaVacia($campos) || $this->esEncabezado($campos)) {
-                continue;
-            }
-
-            // Identificación del paciente para los avisos: nombre (10,11,12),
-            // documento (9) e historia clínica (7).
-            $quien = $this->etiquetaPaciente(
-                implode(' ', array_filter([$campos[10] ?? null, $campos[11] ?? null, $campos[12] ?? null])),
-                $campos[9] ?? null,
-                $campos[7] ?? null
-            );
-
-            // Una fila defectuosa no debe tumbar el resto de la importación:
-            // se registra el motivo, se omite y se continúa.
-            try {
-
-            // Sin documento ni historia no se puede identificar al paciente.
-            if (empty($campos[9]) && empty($campos[7])) {
-                continue;
-            }
-
-            // Las fechas pueden venir como texto dd/mm/aaaa. Se normalizan antes de
-            // insertar, porque el modelo castea F_Ingreso/Fec_Sumistro a fecha.
-            $campos[4]  = $this->normalizarFechaHora($campos[4] ?? null);   // F_Ingreso
-            $campos[14] = $this->normalizarFecha($campos[14] ?? null);      // Fec_Nacimiento
-            // Fec_Sumistro toma su valor de la columna "Fecha inicio antibiótico".
-            $fechaInicioRaw = $campos[$idxFechaInicio] ?? null;
-            if (!empty($fechaInicioRaw)) {
-                $campos[19] = $fechaInicioRaw;
-            }
-            $campos[19] = $this->normalizarFechaHora($campos[19] ?? null);  // Fecha de inicio del antibiótico
-
-            // 1. Crear SIEMPRE la fila en deta_procedimientos (esto hace aparecer
-            //    el bloque PROA y permite el cruce por documento / historia).
-            $recortados = [];
-            $procCreado = Procedimiento::insertarDesdeCampos($campos, $encabezado->id_procedimiento, $recortados);
-            // Guardar para detectar cursos nuevos de antibiótico al finalizar.
-            if ($procCreado && !empty($campos[9])) {
-                $nuevas[] = [
-                    'id'          => $procCreado->id,
-                    'ident'       => (string) $campos[9],
-                    'antibiotico' => (string) $procCreado->Antimicrobiano,
-                ];
-            }
-            $procesados++;
-
-            if ($recortados) {
-                foreach ($recortados as $campo => $largo) {
-                    $avisos[] = 'Fila ' . ($numeroFila + 1) . ' — ' . $quien
-                              . ": el campo «{$campo}»" . $this->referenciaColumna($campo, self::ORIGEN_PROA)
-                              . " traía {$largo} caracteres y se recortó.";
-                }
-            }
-
-            // 2. Reflejar procedimiento + intervención en el seguimiento del paciente.
-            $identificador = $campos[9] ?? null;
-            $historia = $campos[7] ?? null;
-
-            // Un paciente aparece en muchas filas (una por dosis). Se resuelve
-            // una sola vez por importación.
-            $clavePaciente = $identificador . '|' . $historia;
-
-            if (array_key_exists($clavePaciente, $cachePacientes)) {
-                $paciente = $cachePacientes[$clavePaciente];
-            } else {
-                $paciente = Paciente::where('identificador_unico', $identificador)
-                    ->orWhere('id_historia', $historia)
-                    ->first();
-                $cachePacientes[$clavePaciente] = $paciente;
-            }
-
-            if (!$paciente) {
-                $sinPaciente++;
-                continue;
-            }
-
-            $instrucciones = $campos[18] ?? null;
-            [$cantidad, $viaAplicacion, $tiempoHoras, $diasAntibiotico] = $this->parsearInstruccionesMedicamento($instrucciones);
-            [$fechaSuministro] = $this->parsearFechaHora($campos[19] ?? null);
-
-            // El seguimiento destino es siempre el mismo para un paciente dado,
-            // así que también se resuelve una sola vez.
-            if (isset($cacheRegistros[$paciente->id])) {
-                $registro = $cacheRegistros[$paciente->id];
-            } else {
-                $registro = EpidemiologiaRegistro::where('paciente_id', $paciente->id)
-                    ->orderByDesc('fecha_toma_muestra')
-                    ->first();
-
-                if (!$registro) {
-                    $registro = EpidemiologiaRegistro::create([
-                        'paciente_id' => $paciente->id,
-                        'nombre' => $paciente->nombre,
-                        'id_historia' => $paciente->id_historia,
-                        'codigo_lis' => $paciente->codigo_lis,
-                        'fecha_nacimiento' => $paciente->fecha_nacimiento,
-                        'sexo' => $paciente->sexo,
-                        'identificador_unico' => $paciente->identificador_unico,
-                    ]);
-                }
-
-                $cacheRegistros[$paciente->id] = $registro;
-            }
-
-            // Sección 4 — Procedimiento (columnas 0..19)
-            $procedimiento = [
-                'cod_episodio' => $campos[0] ?? null,
-                'nom_sala' => $campos[2] ?? null,
-                'num_cama' => $campos[3] ?? null,
-                'fecha_ingreso' => $this->normalizarFechaHora($campos[4] ?? null),
-                'nombre_eps' => $campos[6] ?? null,
-                'edad' => $this->calcularEdad($campos[14] ?? null),
-                'cod_diag' => $campos[15] ?? null,
-                'cie10' => $campos[15] ?? null,
-                'diagnostico' => $campos[16] ?? null,
-                'antimicrobiano' => Procedimiento::extractNombreMedicamento($campos[17] ?? null),
-                'cantidad' => $cantidad,
-                'presentacion' => $campos[17] ?? null,
-                'via_aplicacion' => $viaAplicacion,
-                'frecuencia_suministro' => $tiempoHoras,
-                'dias_antibiotico' => $diasAntibiotico,
-                'fecha_suministro' => $fechaSuministro,
-            ];
-
-            // Sección 5 — Intervención PROA (columnas 20..47, opcionales)
-            $intervencion = [
-                'mes'                      => $this->limpiarValor($campos[20] ?? null),
-                'fecha_intervencion'       => $this->normalizarFecha($campos[21] ?? null),
-                'fecha_inicio_antibiotico' => $this->normalizarFecha($campos[$idxFechaInicio] ?? null),
-                'dosis_suministrada'       => $this->limpiarValor($campos[23] ?? null),
-                'sistema_internacional'    => $this->limpiarValor($campos[24] ?? null),
-                'perfil_antimicrobiano'    => $this->limpiarValor($campos[25] ?? null),
-                'especialista_tratante'    => $this->limpiarValor($campos[26] ?? null),
-                'diagnostico_infeccioso'   => $this->limpiarValor($campos[27] ?? null),
-                'dosis_adecuada'           => $this->normalizarSiNo($campos[28] ?? null),
-                'fecha_fin_antibiotico'    => $this->normalizarFecha($campos[29] ?? null),
-                'tiempo_tratamiento'       => $this->limpiarValor($campos[30] ?? null),
-                'duracion_adecuada'        => $this->normalizarSiNo($campos[31] ?? null),
-                'cultivo_previo'           => $boolSi($campos[32] ?? null),
-                'resultado_cultivo'        => $this->limpiarValor($campos[33] ?? null),
-                'solicitudes_pruebas'      => $this->limpiarValor($campos[34] ?? null),
-                'oportunidad_reporte'      => $this->limpiarValor($campos[35] ?? null),
-                'indicacion_terapia'       => $this->limpiarValor($campos[36] ?? null),
-                'tratamiento'              => $this->limpiarValor($campos[37] ?? null),
-                'valoracion_grupo1'        => $this->normalizarSiNo($campos[38] ?? null),
-                'valoracion_uci'           => $this->normalizarSiNo($campos[39] ?? null),
-                'fecha_valoracion'         => $this->normalizarFecha($campos[40] ?? null),
-                'ajuste_prescripcion'      => $this->normalizarSiNo($campos[41] ?? null),
-                'adherencia_proa'          => $this->normalizarSiNo($campos[42] ?? null),
-                'adherencia_guias'         => $this->normalizarSiNo($campos[43] ?? null),
-                'razon_no_adherencia'      => $this->limpiarValor($campos[44] ?? null),
-                'observacion'              => $this->limpiarValor($campos[45] ?? null),
-                'caso_cerrado'             => $boolSi($campos[46] ?? null),
-                'mortalidad'               => $boolSi($campos[47] ?? null),
-            ];
-            $intervencion = array_filter($intervencion, fn ($v) => !is_null($v));
-            $hayIntervencion = !empty($intervencion);
-
-            $registro->update(array_merge(
-                $procedimiento,
-                $intervencion,
-                ['tiene_procedimiento' => true, 'tiene_intervencion_proa' => $hayIntervencion]
-            ));
-
-            $actualizados++;
-
-            } catch (\Throwable $e) {
-                $omitidos++;
-                $avisos[] = 'Fila ' . ($numeroFila + 1) . ' — ' . $quien . ': ' . $this->motivoLegible($e, self::ORIGEN_PROA);
-                Log::warning('PROA fila ' . ($numeroFila + 1) . ' (' . $quien . ') omitida: ' . $e->getMessage());
-            }
-        }
-
-        // Detectar cursos NUEVOS de antibiótico (re-tratamientos a más de 7 días)
-        // y avisar en la bandeja de notificaciones.
-        $cursosNuevos = $this->detectarCursosNuevos($nuevas);
-
-        return compact('procesados', 'actualizados', 'sinPaciente', 'omitidos', 'avisos', 'cursosNuevos');
-    }
-
-    /**
-     * A partir de las dosis creadas en esta importación, detecta cursos nuevos
-     * de antibiótico (segundo curso o posterior del mismo fármaco en el mismo
-     * paciente, a 7+ días del anterior) y crea una notificación por cada uno.
-     */
-    private function detectarCursosNuevos(array $nuevas): int
-    {
-        if (!$nuevas) {
-            return 0;
-        }
-
-        $creadas = 0;
-
-        // Agrupar las dosis nuevas por (documento, antibiótico).
-        $porGrupo = collect($nuevas)->groupBy(fn ($n) => $n['ident'] . '||' . $n['antibiotico']);
-
-        foreach ($porGrupo as $clave => $items) {
-            [$ident, $antibiotico] = array_pad(explode('||', $clave, 2), 2, '');
-            if ($ident === '' || $antibiotico === '') {
-                continue;
-            }
-
-            $idsNuevos = collect($items)->pluck('id')->all();
-
-            // Todas las dosis de ese antibiótico para ese paciente.
-            $dosis = Procedimiento::where('Num_Ident', $ident)
-                ->where('Antimicrobiano', $antibiotico)
-                ->get(['id', 'Num_Ident', 'Antimicrobiano', 'Fec_Sumistro', 'Nom_Sala']);
-
-            if ($dosis->count() < 2) {
-                continue; // sin re-tratamiento posible
-            }
-
-            $cursos = \App\Support\ProaCursos::agrupar($dosis);
-
-            foreach ($cursos as $i => $curso) {
-                if ($i === 0) {
-                    continue; // el primer curso no es re-tratamiento
-                }
-                $rep = $curso['representativa'] ?? null;
-                // Solo si el curso lo abrió una dosis de ESTA importación.
-                if (!$rep || !in_array($rep->id, $idsNuevos, true)) {
-                    continue;
-                }
-                // Evita inundar con re-tratamientos antiguos del histórico:
-                // solo se notifican cursos iniciados en los últimos 60 días.
-                if ($curso['inicio'] && $curso['inicio']->lt(\Carbon\Carbon::today()->subDays(60))) {
-                    continue;
-                }
-
-                $fecha = $curso['inicio']?->format('d/m/Y') ?? 'sin fecha';
-
-                $notif = \App\Models\Notificacion::crear([
-                    'tipo'             => 'proa',
-                    'titulo'           => 'Nuevo tratamiento: ' . $antibiotico,
-                    'mensaje'          => 'Se detectó un nuevo curso de ' . $antibiotico
-                                          . ' (paciente doc. ' . $ident . ') iniciado el ' . $fecha
-                                          . ', a más de 7 días del curso anterior del mismo antibiótico.',
-                    'url'              => \App\Models\Notificacion::urlRegistroPaciente($ident),
-                    'referencia_tabla' => 'deta_procedimientos',
-                    'referencia_id'    => $rep->id,
-                ]);
-
-                if ($notif) {
-                    $creadas++;
-                }
-            }
-        }
-
-        return $creadas;
-    }
-
-    /**
-     * Columna de origen (índice 0) de cada campo de deta_procedimientos.
-     * Permite decirle a quien importa qué columna del archivo revisar.
-     */
-    private const ORIGEN_PROA = [
-        'Cod_Episodio'      => 0,
-        'Cod_Sala'          => 1,
-        'Nom_Sala'          => 2,
-        'Num_Cama'          => 3,
-        'F_Ingreso'         => 4,
-        'Cod_Eps'           => 5,
-        'Nom_Eps'           => 6,
-        'Hist_Clinica'      => 7,
-        'Tipo_Ident'        => 8,
-        'Num_Ident'         => 9,
-        'Medico_Trata'      => 10,
-        'Cod_Diag'          => 15,
-        'CIE10'             => 15,
-        'Diagnostico'       => 16,
-        'Antimicrobiano'    => 17,
-        'Presentacion'      => 17,
-        'Cantidad'          => 18,
-        'Via_Aplicacion'    => 18,
-        'Tiem_Horas'        => 18,
-        'Dias_Antibioticos' => 18,
-
-        // Los mismos datos reflejados en seguimiento_microbiologico (sección 4)
-        'cod_episodio'      => 0,
-        'nom_sala'          => 2,
-        'num_cama'          => 3,
-        'fecha_ingreso'     => 4,
-        'nombre_eps'        => 6,
-        'cod_diag'          => 15,
-        'cie10'             => 15,
-        'diagnostico'       => 16,
-        'antimicrobiano'    => 17,
-        'presentacion'      => 17,
-
-        // Intervención PROA (sección 5) — aquí viven los ENUM que suelen fallar
-        'mes'                      => 20,
-        'fecha_intervencion'       => 21,
-        'fecha_inicio_antibiotico' => 22,
-        'dosis_suministrada'       => 23,
-        'sistema_internacional'    => 24,
-        'perfil_antimicrobiano'    => 25,
-        'especialista_tratante'    => 26,
-        'diagnostico_infeccioso'   => 27,
-        'dosis_adecuada'           => 28,
-        'fecha_fin_antibiotico'    => 29,
-        'tiempo_tratamiento'       => 30,
-        'duracion_adecuada'        => 31,
-        'cultivo_previo'           => 32,
-        'resultado_cultivo'        => 33,
-        'solicitudes_pruebas'      => 34,
-        'oportunidad_reporte'      => 35,
-        'indicacion_terapia'       => 36,
-        'tratamiento'              => 37,
-        'valoracion_grupo1'        => 38,
-        'valoracion_uci'           => 39,
-        'fecha_valoracion'         => 40,
-        'ajuste_prescripcion'      => 41,
-        'adherencia_proa'          => 42,
-        'adherencia_guias'         => 43,
-        'razon_no_adherencia'      => 44,
-        'observacion'              => 45,
-        'caso_cerrado'             => 46,
-        'mortalidad'               => 47,
-    ];
 
     /**
      * Convierte un índice de columna (0 = A) en su letra de Excel.
@@ -1530,35 +1251,6 @@ class SeguimientoMicrobiologicoController extends Controller
         return $valor === '' ? null : $valor;
     }
 
-    /**
-     * Normaliza valores de campos ENUM Si/No/No aplica provenientes del Excel.
-     * Variantes como "NO APLICA", "N/A", "SI" se mapean al valor canónico.
-     * Valores no reconocibles devuelven null para evitar truncamiento.
-     */
-    private function normalizarSiNo(?string $valor): ?string
-    {
-        if (empty($valor)) {
-            return null;
-        }
-        $v = mb_strtoupper(trim($valor));
-
-        if (in_array($v, ['SI', 'SÍ', 'S', 'YES', '1', 'TRUE'])) {
-            return 'Si';
-        }
-        if (in_array($v, ['NO', 'N', 'NO.', '0', 'FALSE'])) {
-            return 'No';
-        }
-        if (in_array($v, ['NO APLICA', 'NO APLICA.', 'NO APLICABLE', 'N/A', 'NA', 'N.A.', 'N.A', 'NO APLICA.'])) {
-            return 'No aplica';
-        }
-        if (in_array($v, ['PARCIAL', 'PARCIALMENTE', 'P'])) {
-            return 'Parcial';
-        }
-
-        // Valor no reconocido: devolver null para no generar truncamiento
-        return null;
-    }
-
     private function limpiarNombre(?string $valor): ?string
     {
         if (!$valor) {
@@ -1593,48 +1285,6 @@ class SeguimientoMicrobiologicoController extends Controller
 
         try {
             return (new \DateTime(str_replace('/', '-', $valor)))->format('Y-m-d');
-        } catch (\Throwable $e) {
-            return null;
-        }
-    }
-
-    private function normalizarFechaHora(?string $valor): ?string
-    {
-        if (empty($valor)) {
-            return null;
-        }
-
-        try {
-            return (new \DateTime(str_replace('/', '-', $valor)))->format('Y-m-d H:i:s');
-        } catch (\Throwable $e) {
-            return null;
-        }
-    }
-
-    private function parsearFechaHora(?string $valor): array
-    {
-        $fecha = $this->normalizarFechaHora($valor);
-        return [$fecha ? substr($fecha, 0, 10) : null, $fecha ? substr($fecha, 11) : null];
-    }
-
-    private function parsearInstruccionesMedicamento(?string $valor): array
-    {
-        if (!$valor) {
-            return [null, null, null, null];
-        }
-
-        $partes = array_map('trim', explode(',', $valor));
-        return [$partes[0] ?? null, $partes[1] ?? null, $partes[2] ?? null, $partes[3] ?? null];
-    }
-
-    private function calcularEdad(?string $fechaNacimiento): ?int
-    {
-        if (!$fechaNacimiento) {
-            return null;
-        }
-
-        try {
-            return (new \DateTime())->diff(new \DateTime(str_replace('/', '-', $fechaNacimiento)))->y;
         } catch (\Throwable $e) {
             return null;
         }

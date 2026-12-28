@@ -192,6 +192,8 @@ class CasoMicroorganismo extends Model
                 continue;
             }
             $valores = $registradas
+                // El ingreso y la EPS de cada hospitalización sí pueden ser distintos.
+                ->reject(fn ($m) => $m->loPusoElCruce($campo))
                 ->map(function ($m) use ($campo) {
                     $valor = $m->{$campo};
 

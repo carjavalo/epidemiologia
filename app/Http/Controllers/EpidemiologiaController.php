@@ -6,6 +6,8 @@ use App\Models\Actividad;
 use App\Models\CasoMicroorganismo;
 use App\Models\EpidemiologiaRegistro;
 use App\Models\Paciente;
+use App\Support\CruceFechas;
+use App\Support\ReflejoProa;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -168,20 +170,6 @@ class EpidemiologiaController extends Controller
             'fecha_reporte_hospital_seguro' => 'nullable|date',
         ]);
 
-        // Días de estancia previos a la infección (req. 3): se calcula en backend
-        // = (fecha de Dx. de infección) − (fecha de ingreso hospitalario).
-        if ($request->filled('fecha_dx_infeccion') && $request->filled('fecha_ingreso_hosp')) {
-            try {
-                $ingreso = \Carbon\Carbon::parse($request->input('fecha_ingreso_hosp'));
-                $dx = \Carbon\Carbon::parse($request->input('fecha_dx_infeccion'));
-                $validated['dias_estancia_previos_infeccion'] = (int) $ingreso->diffInDays($dx, false);
-            } catch (\Throwable $e) {
-                $validated['dias_estancia_previos_infeccion'] = null;
-            }
-        } else {
-            $validated['dias_estancia_previos_infeccion'] = null;
-        }
-
         // Origen del egreso (req. 6): lo capturado en la página queda como 'manual';
         // el cruce futuro con la base de mortalidad lo marcará como 'mortalidad'.
         if ($request->filled('egreso')) {
@@ -268,6 +256,20 @@ class EpidemiologiaController extends Controller
             'id',
             array_merge(array_keys($filasMuestra), [(int) $request->input('id')])
         )->get();
+        $antes = $this->datosPaciente(CasoMicroorganismo::consolidar($bloqueAntes->sortByDesc('fecha_toma_muestra')));
+        $ahora = $this->datosPaciente($validated);
+
+        $ajenos = $this->ajenos($bloqueAntes, (int) $request->input('id'), $antes, $ahora);
+
+        // Días de estancia previos a la infección (req. 3) = fecha de Dx. de
+        // infección − ingreso, con el ingreso que le quede a cada muestra.
+        $conDias = function (array $datos, ?EpidemiologiaRegistro $fila): array {
+            $queda = fn (string $campo) => array_key_exists($campo, $datos) ? $datos[$campo] : $fila?->{$campo};
+
+            return ['dias_estancia_previos_infeccion' => $this->diasDeEstancia(
+                $queda('fecha_ingreso_hosp'), $queda('fecha_dx_infeccion')
+            )] + $datos;
+        };
 
         if ($request->filled('id')) {
             $registro = EpidemiologiaRegistro::findOrFail($request->id);
@@ -300,7 +302,7 @@ class EpidemiologiaController extends Controller
                 }
             }
 
-            $registro->update($validated);
+            $registro->update($conDias(array_diff_key($validated, $ajenos($registro)), $registro));
         } else {
             if ($request->filled('fecha_quirurgica_previa') && $request->filled('fecha_toma_muestra')) {
                 $validated['dias_entre_qx_e_infeccion'] = $this->diasEntreQxEInfeccion(
@@ -308,7 +310,7 @@ class EpidemiologiaController extends Controller
                     $request->input('fecha_quirurgica_previa')
                 );
             }
-            $registro = EpidemiologiaRegistro::create($validated);
+            $registro = EpidemiologiaRegistro::create($conDias($validated, null));
         }
 
         // Si lo guardó un usuario básico, se bloquea para futuras ediciones suyas.
@@ -342,7 +344,7 @@ class EpidemiologiaController extends Controller
                 $datos = $filasMuestra[$fila->id] ?? [];
 
                 if (!$esPrincipal && $complementarios) {
-                    $datos += $complementarios;
+                    $datos = $conDias($datos + array_diff_key($complementarios, $ajenos($fila)), $fila);
                 }
 
                 if ($recalcularDias) {
@@ -374,8 +376,6 @@ class EpidemiologiaController extends Controller
         // estaba en los otros microorganismos.
         // Uno que no se cambió solo llena los vacíos: si otro microorganismo tiene
         // un dato distinto (otra hospitalización), guardar este no se lo quita.
-        $antes = $this->datosPaciente(CasoMicroorganismo::consolidar($bloqueAntes->sortByDesc('fecha_toma_muestra')));
-        $ahora = $this->datosPaciente($validated);
         $sinCambio = [];
         $valoresConstantes = [];
         foreach (self::CAMPOS_PACIENTE as $campos) {
@@ -391,15 +391,29 @@ class EpidemiologiaController extends Controller
                 }
             }
         }
+        $deOtroIngreso = fn (EpidemiologiaRegistro $fila, array $datos) => array_diff_key($datos, $ajenos($fila));
         if (!empty($valoresConstantes) && $registro->paciente_id) {
-            EpidemiologiaRegistro::where('paciente_id', $registro->paciente_id)
-                ->where('id', '!=', $registro->id)
-                ->update($valoresConstantes);
+            $filasPaciente = EpidemiologiaRegistro::where('paciente_id', $registro->paciente_id)->where('id', '!=', $registro->id)->get();
+            $this->aplicarCopia($filasPaciente, $filasPaciente->mapWithKeys(
+                fn ($fila) => [$fila->id => $deOtroIngreso($fila, $valoresConstantes)]
+            )->all());
         }
         if ($sinCambio && $registro->paciente_id) {
             $filasPaciente = EpidemiologiaRegistro::where('paciente_id', $registro->paciente_id)->get();
             $bloques = $this->bloquesDelPaciente($filasPaciente, array_merge(array_keys($filasMuestra), [$registro->id]));
-            $this->aplicarCopia($filasPaciente, $this->planearCopia($bloques, $sinCambio, 'vacios', true)['cambios']);
+            $cambios = $this->planearCopia($bloques, $sinCambio, 'vacios', true)['cambios'];
+            $this->aplicarCopia($filasPaciente, $filasPaciente->whereIn('id', array_keys($cambios))->mapWithKeys(
+                fn ($fila) => [$fila->id => $deOtroIngreso($fila, $cambios[$fila->id])]
+            )->all());
+        }
+
+        // Con otra fecha de toma la muestra puede ser de otra hospitalización, y
+        // si se borró un dato digitado, el cruce puede tener con qué completarlo.
+        $tomas = fn ($filas) => $filas->map(fn ($m) => $m->fecha_toma_muestra?->format('Y-m-d'))->all();
+        $seBorro = array_filter(CruceFechas::COMPLETA, fn ($campo) => $antes[$campo] !== null && $ahora[$campo] === null);
+        if ($registro->paciente_id && ($seBorro || $tomas($bloqueAntes) !== $tomas($bloqueAntes->fresh()))) {
+            CruceFechas::completarMuestras([$registro->paciente_id]);
+            ReflejoProa::dePacientes([$registro->paciente_id]);
         }
 
         // Trazabilidad: registrar la actividad del usuario
@@ -583,6 +597,14 @@ class EpidemiologiaController extends Controller
         ['cambios' => $cambiosPorFila, 'conflictos' => $conflictos, 'bloqueadas' => $bloqueadas]
             = $this->planearCopia($bloques, $fuente, $modo, $puedeEditar);
 
+        // Copiar es a los otros microorganismos: en este se respeta el ingreso y
+        // la EPS de cada hospitalización, igual que al guardar.
+        $ajenos = $this->ajenos($origen, $principal->id,
+            $this->datosPaciente(CasoMicroorganismo::consolidar($origen->sortByDesc('fecha_toma_muestra'))), $fuente);
+        foreach ($origen->whereIn('id', array_keys($cambiosPorFila)) as $fila) {
+            $cambiosPorFila[$fila->id] = array_diff_key($cambiosPorFila[$fila->id], $ajenos($fila));
+        }
+
         if ($conflictos && $modo === null) {
             return response()->json(['success' => false, 'decidir' => true, 'conflictos' => array_values($conflictos)]);
         }
@@ -628,6 +650,43 @@ class EpidemiologiaController extends Controller
                 return $enPantalla->map(fn ($f) => ['id' => $f->id, 'datos' => $datos]);
             })->pluck('datos', 'id')->all(),
         ]);
+    }
+
+    /**
+     * Qué datos del formulario no se escriben en una muestra porque son de otra
+     * hospitalización. El cruce con PROA le pone a cada muestra el ingreso y la
+     * EPS de la suya (ver CruceFechas), y un bloque puede tener muestras de
+     * varias: repartir los que muestra el formulario las dejaría con los de otra.
+     *
+     * Lo que se cambió es de la hospitalización de la muestra principal; lo que
+     * no, de la muestra de donde lo tomó el formulario. Si lo puso el cruce y
+     * nadie lo cambió, no hay nada que escribir en ninguna.
+     *
+     * @param  array  $antes  lo que mostraba el formulario
+     * @param  array  $ahora  lo que llegó
+     * @return \Closure(EpidemiologiaRegistro): array<string, int>  campos, como llaves
+     */
+    private function ajenos($bloque, int $principal, array $antes, array $ahora): \Closure
+    {
+        $ingresoDe = fn (?EpidemiologiaRegistro $m) => $m?->cruce_datos['fecha_ingreso_hosp'] ?? null;
+        $enOrden = $bloque->sortBy([['registrado', 'desc'], ['fecha_toma_muestra', 'desc']]);
+        $intactos = $ingreso = [];
+
+        foreach (CruceFechas::COMPLETA as $campo) {
+            $igual = $ahora[$campo] === $antes[$campo];
+            $fuente = $igual
+                ? $enOrden->first(fn ($m) => $this->datosPaciente($m->getAttributes())[$campo] === $antes[$campo])
+                : $bloque->firstWhere('id', $principal);
+            $ingreso[$campo] = $ingresoDe($fuente);
+
+            if ($igual && $bloque->contains(fn ($m) => $m->loPusoElCruce($campo)
+                && $this->datosPaciente($m->getAttributes())[$campo] === $ahora[$campo])) {
+                $intactos[] = $campo;
+            }
+        }
+
+        return fn (EpidemiologiaRegistro $m) => array_flip(array_filter(CruceFechas::COMPLETA, fn ($campo) => in_array($campo, $intactos, true)
+            || ($m->loPusoElCruce($campo) && $ingresoDe($m) !== $ingreso[$campo])));
     }
 
     /**
@@ -770,9 +829,8 @@ class EpidemiologiaController extends Controller
             foreach ($filas->whereIn('id', array_keys($cambiosPorFila)) as $fila) {
                 $cambios = $cambiosPorFila[$fila->id];
                 // Los días de estancia previos dependen de la fecha de ingreso.
-                if (! empty($cambios['fecha_ingreso_hosp']) && $fila->fecha_dx_infeccion) {
-                    $cambios['dias_estancia_previos_infeccion'] = (int) \Carbon\Carbon::parse($cambios['fecha_ingreso_hosp'])
-                        ->diffInDays($fila->fecha_dx_infeccion, false);
+                if (array_key_exists('fecha_ingreso_hosp', $cambios)) {
+                    $cambios['dias_estancia_previos_infeccion'] = $this->diasDeEstancia($cambios['fecha_ingreso_hosp'], $fila->fecha_dx_infeccion);
                 }
                 $fila->update($cambios);
             }
@@ -810,6 +868,14 @@ class EpidemiologiaController extends Controller
         };
     }
 
+    /** Días entre el ingreso y el diagnóstico de la infección; null si falta alguno. */
+    private function diasDeEstancia($ingreso, $dx): ?int
+    {
+        return $ingreso && $dx
+            ? (int) \Carbon\Carbon::parse($ingreso)->diffInDays(\Carbon\Carbon::parse($dx), false)
+            : null;
+    }
+
     /**
      * Días entre la cirugía previa y la infección.
      * Fórmula: (fecha de toma de muestra) - (fecha quirúrgica previa), en días.
@@ -830,30 +896,38 @@ class EpidemiologiaController extends Controller
     }
 
     /**
-     * Vacía por completo la base de epidemiología: seguimientos y pacientes.
+     * Vacía por completo la base de epidemiología: seguimientos, casos y
+     * pacientes. Los pacientes con órdenes de PROA se quedan: son de las dos.
      * Acción destructiva e irreversible; solo administradores (ver rutas).
      */
     public function vaciar()
     {
         try {
             $seguimientos = EpidemiologiaRegistro::count();
-            $pacientes    = Paciente::count();
 
-            DB::transaction(function () {
+            [$pacientes, $conProa] = DB::transaction(function () {
                 // Primero los seguimientos (referencian al paciente), luego los pacientes.
                 EpidemiologiaRegistro::query()->delete();
-                Paciente::query()->delete();
+                CasoMicroorganismo::query()->delete();
+
+                $borrados = Paciente::doesntHave('dosis')->delete();
+                // Los que quedan ya solo existen por PROA: si después se vacía PROA
+                // también se van (ver MaestroPacientes::trasBorrarOrdenes).
+                Paciente::query()->update(['origen' => 'proa']);
+
+                return [$borrados, Paciente::count()];
             });
+            $quedan = $conProa > 0 ? " Se conservaron {$conProa} paciente(s) que tienen PROA." : '';
 
             Actividad::registrar([
                 'tipo'        => 'importacion',
                 'accion'      => 'vaciar',
-                'descripcion' => "Vació la base de epidemiología: {$seguimientos} seguimiento(s) y {$pacientes} paciente(s) eliminados.",
+                'descripcion' => "Vació la base de epidemiología: {$seguimientos} seguimiento(s) y {$pacientes} paciente(s) eliminados.{$quedan}",
             ]);
 
             return redirect()->back()->with(
                 'success',
-                "Base de epidemiología vaciada: se eliminaron {$seguimientos} seguimiento(s) y {$pacientes} paciente(s)."
+                "Base de microbiología vaciada: se eliminaron {$seguimientos} seguimiento(s) y {$pacientes} paciente(s).{$quedan}"
             );
         } catch (\Throwable $e) {
             Log::error('Error vaciando epidemiología: ' . $e->getMessage());

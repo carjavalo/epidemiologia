@@ -91,7 +91,18 @@ class EpidemiologiaRegistro extends Model
         'fecha_reporte_hospital_seguro' => 'date',
         'edicion_bloqueada'       => 'boolean',
         'registrado'              => 'boolean',
+        // Lo que puso el cruce con PROA y puede corregir (ver App\Support\CruceFechas
+        // y ReflejoProa). No va en $fillable: ningún formulario lo escribe.
+        'cruce_datos'             => 'array',
     ];
+
+    /** ¿Ese dato es el que puso el cruce con PROA y nadie lo ha cambiado? */
+    public function loPusoElCruce(string $campo): bool
+    {
+        $valor = $this->{$campo} instanceof \DateTimeInterface ? $this->{$campo}->format('Y-m-d') : $this->{$campo};
+
+        return $valor !== null && ($this->cruce_datos[$campo] ?? null) === $valor;
+    }
 
     public function paciente()
     {

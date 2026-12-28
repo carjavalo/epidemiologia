@@ -7,6 +7,9 @@ use App\Models\EpidemiologiaRegistro;
 use App\Models\Paciente;
 use App\Models\Servicio;
 use App\Support\ComplementosServinte;
+use App\Support\CruceFechas;
+use App\Support\MaestroPacientes;
+use App\Support\ReflejoProa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -51,7 +54,7 @@ class RegistroManualController extends Controller
         $this->autorizar($request);
 
         $documento = $this->documento($request->query('documento'));
-        $paciente = $documento === '' ? null : Paciente::where('identificador_unico', $documento)->first();
+        $paciente = $documento === '' ? null : MaestroPacientes::porDocumento($documento);
 
         if (! $paciente) {
             return response()->json(['existe' => false]);
@@ -112,9 +115,15 @@ class RegistroManualController extends Controller
         $d = array_map(fn ($v) => is_string($v) ? (trim($v) === '' ? null : trim($v)) : $v, $d);
         $d['nombre'] = mb_strtoupper($d['nombre']);
 
+        // El mismo documento puede estar guardado con puntos o ceros: se usa ese.
+        $existente = MaestroPacientes::porDocumento($d['identificador_unico']);
+        $d['identificador_unico'] = $existente->identificador_unico ?? $d['identificador_unico'];
+
         // La misma muestra no se registra dos veces: mismo paciente, mismo
         // microorganismo, misma fecha de toma y mismo número de reporte.
-        $repetida = EpidemiologiaRegistro::where('identificador_unico', $d['identificador_unico'])
+        $repetida = EpidemiologiaRegistro::where(fn ($q) => $q->where('identificador_unico', $d['identificador_unico'])
+            // La muestra conserva el documento como vino en su archivo.
+            ->when($existente, fn ($w) => $w->orWhere('paciente_id', $existente->id)))
             ->where('microorganismo', $d['microorganismo'])
             ->whereDate('fecha_toma_muestra', $d['fecha_toma_muestra'])
             ->when($d['n_reporte'], fn ($q, $n) => $q->where('n_reporte', $n), fn ($q) => $q->whereNull('n_reporte'))
@@ -126,9 +135,9 @@ class RegistroManualController extends Controller
             ], 'manual');
         }
 
-        [$paciente, $registro, $nuevo] = DB::transaction(function () use ($d) {
+        [$paciente, $registro, $nuevo] = DB::transaction(function () use ($d, $existente) {
             // Lo que el maestro ya tenga no se pisa con vacío.
-            $paciente = Paciente::firstOrNew(['identificador_unico' => $d['identificador_unico']]);
+            $paciente = $existente ?? new Paciente(['identificador_unico' => $d['identificador_unico']]);
             $nuevo = ! $paciente->exists;
             foreach (['nombre', 'tipo_identificacion', 'fecha_nacimiento', 'sexo', 'id_historia'] as $campo) {
                 if ($d[$campo] !== null || blank($paciente->{$campo})) {
@@ -161,6 +170,12 @@ class RegistroManualController extends Controller
             // Historia, asegurador, procedencia… lo que el maestro ya sabe.
             $payload = ComplementosServinte::heredarDelPaciente($payload, $registro, $paciente);
             $registro->fill($payload)->save();
+
+            // Igual que al importar: si el paciente tiene PROA de esa misma
+            // hospitalización, la muestra queda unida a ella.
+            MaestroPacientes::vincularDosis();
+            CruceFechas::completarMuestras([$paciente->id]);
+            ReflejoProa::dePacientes([$paciente->id]);
 
             return [$paciente, $registro, $nuevo];
         });

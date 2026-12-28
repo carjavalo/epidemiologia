@@ -543,6 +543,20 @@
 .r-curso-pie { font-size: .76rem; color: var(--r-muted); }
 .r-curso-pie b { color: var(--r-avi-fg); }
 
+/* Muestras de la misma hospitalización que el antibiótico */
+.r-cruce {
+    margin: 0 0 14px; padding: 10px 14px;
+    border: 1px solid var(--r-borde); border-radius: 10px;
+    font-size: .84rem;
+}
+.r-cruce ul { margin: 4px 0 0; padding-left: 18px; }
+.r-cruce li + li { margin-top: 2px; }
+.r-cruce .r-sec2 { color: var(--r-muted); }
+
+/* La orden tal como la escribió el médico */
+.r-formula { margin: -6px 0 14px; font-size: .84rem; color: var(--r-muted); }
+.r-formula b { font-weight: 600; }
+
 /* ==========================================================================
    8. CONTROLES: botón de guardar y estados de campo
    Fase 7.

@@ -5,7 +5,7 @@
     mostraba el código interno del laboratorio. Ahora son tres cosas distintas,
     cada una con su nombre:
 
-      - Historia clínica  : la del hospital. La recupera SERVINTE.
+      - Historia clínica  : la del hospital. La traen el archivo de PROA y SERVINTE.
       - Código laboratorio: el interno de Epicenter. NO es la historia clínica.
       - Servicio          : donde estaba el paciente, con la fecha de corte del
                             extracto, porque es un dato "a esa fecha" y no de hoy.
@@ -28,7 +28,7 @@
             {{ $paciente->id_historia }}
         @elseif(empty($servinteCorte))
             <span class="text-muted">—</span>
-            <small class="text-muted d-block">No hay extracto de Servinte cargado.</small>
+            <small class="text-muted d-block">Llega con el archivo de PROA.</small>
         @elseif($sv && ($sv['historia'] ?? null))
             {{-- Servinte la tiene pero todavía no se aplicó al registro. --}}
             <span class="text-muted">—</span>
@@ -42,7 +42,7 @@
             </small>
         @else
             <span class="text-muted">—</span>
-            <small class="text-muted d-block">Pendiente de Servinte.</small>
+            <small class="text-muted d-block">Llega con el archivo de PROA.</small>
         @endif
     </dd>
 </div>

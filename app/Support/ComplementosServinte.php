@@ -256,6 +256,12 @@ class ComplementosServinte
                                    && self::vacio($col, $registro->{$col} ?? null);
 
         foreach (self::HEREDABLES as $col => $pcol) {
+            // La EPS depende de la hospitalización en que se tomó la muestra: la
+            // pone CruceFechas, que se llama después de guardar.
+            if ($col === 'asegurador') {
+                continue;
+            }
+
             $valor = self::texto($paciente->{$pcol} ?? null);
 
             if ($valor !== null && $vacio($col) && ! self::vacio($col, $valor)) {
@@ -335,13 +341,14 @@ class ComplementosServinte
 
         DB::table('pacientes')
             ->select('id', 'identificador_unico', 'id_historia', 'tipo_identificacion', 'sexo',
-                     'fecha_nacimiento', 'asegurador', 'departamento', 'municipio', 'servinte_corte')
+                     'fecha_nacimiento', 'asegurador', 'departamento', 'municipio', 'servinte_corte', 'proa_corte')
             ->orderBy('id')
             ->chunk(5000, function ($filas) use (&$pacientes, &$indice, &$duplicados) {
                 foreach ($filas as $f) {
                     $fila = (array) $f;
                     $fila['fecha_nacimiento'] = self::soloFecha($fila['fecha_nacimiento']);
                     $fila['servinte_corte'] = self::soloFecha($fila['servinte_corte']);
+                    $fila['proa_corte'] = self::soloFecha($fila['proa_corte']);
                     $pacientes[$f->id] = $fila;
 
                     $doc = Identidad::documentoCruzable($f->identificador_unico);
@@ -421,6 +428,11 @@ class ComplementosServinte
         // el extracto mas reciente.
         if ($p['servinte_corte'] === null || $p['servinte_corte'] <= $corte) {
             foreach (['asegurador', 'departamento', 'municipio'] as $c) {
+                // Una orden de PROA mas nueva que el extracto ya dio la EPS vigente.
+                if ($c === 'asegurador' && $p['proa_corte'] !== null && $p['proa_corte'] > $corte) {
+                    continue;
+                }
+
                 if ($s[$c] !== null && $s[$c] !== $p[$c]) {
                     $cambios[$c] = $s[$c];
                 }
@@ -475,8 +487,10 @@ class ComplementosServinte
         );
         $conProcedencia = Schema::hasColumn($tabla, 'departamento') && Schema::hasColumn($tabla, 'municipio');
 
+        $conNota = Schema::hasColumn($tabla, 'cruce_datos');
+
         $columnas = array_merge(['id', 'paciente_id'], array_keys($heredables),
-                                $conProcedencia ? ['departamento', 'municipio'] : []);
+                                $conProcedencia ? ['departamento', 'municipio'] : [], $conNota ? ['cruce_datos'] : []);
 
         $filas = 0;
         $porCampo = [];
@@ -486,7 +500,7 @@ class ComplementosServinte
             ->select($columnas)
             ->whereNotNull('paciente_id')
             ->orderBy('id')
-            ->chunk(2000, function ($registros) use ($pacientes, $crudo, $heredables, $conProcedencia,
+            ->chunk(2000, function ($registros) use ($pacientes, $crudo, $heredables, $conProcedencia, $conNota,
                                                      &$filas, &$porCampo, &$updates) {
                 foreach ($registros as $reg) {
                     $p = $pacientes[$reg->paciente_id] ?? null;
@@ -498,6 +512,10 @@ class ComplementosServinte
                     $cambios = [];
 
                     foreach ($heredables as $col => $pcol) {
+                        if ($col === 'asegurador' && MaestroPacientes::aseguradorEsDeProa((object) $p)) {
+                            continue;
+                        }
+
                         $valor = $p[$pcol] ?? null;
 
                         if (! self::vacio($col, $valor) && self::vacio($col, $reg->{$col})) {
@@ -517,6 +535,14 @@ class ComplementosServinte
 
                     foreach (array_keys($cambios) as $c) {
                         $porCampo[$c] = ($porCampo[$c] ?? 0) + 1;
+                    }
+
+                    // Se anota para que el cruce ponga después la EPS de la
+                    // hospitalización, si llega (ver CruceFechas).
+                    if ($conNota && isset($cambios['asegurador'])) {
+                        $nota = ['asegurador' => $cambios['asegurador']] + (json_decode((string) $reg->cruce_datos, true) ?: []);
+                        ksort($nota);
+                        $cambios['cruce_datos'] = json_encode($nota);
                     }
 
                     $updates[$reg->id] = $cambios;

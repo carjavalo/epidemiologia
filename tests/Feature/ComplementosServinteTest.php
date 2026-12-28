@@ -9,6 +9,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Concerns\ConTablasDeProa;
 use Tests\TestCase;
 
 /**
@@ -22,6 +23,8 @@ use Tests\TestCase;
  */
 class ComplementosServinteTest extends TestCase
 {
+    use ConTablasDeProa;
+
     private const CORTE = '2026-10-16';
 
     protected function setUp(): void
@@ -72,6 +75,8 @@ class ComplementosServinteTest extends TestCase
                 'database/migrations/2026_11_30_000001_add_complementarios_servinte_to_pacientes.php',
             ],
         ])->assertSuccessful();
+
+        $this->crearTablasDeProa();
 
         foreach (['seguimiento_microbiologico', 'casos_microorganismo', 'pacientes',
                   'servintec_grupo1', 'servintec_cargas'] as $tabla) {

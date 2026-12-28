@@ -16,6 +16,7 @@ use App\Support\GruposServicio;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Concerns\ConTablasDeProa;
 use Tests\TestCase;
 
 /**
@@ -28,6 +29,8 @@ use Tests\TestCase;
  */
 class GruposCopiaRegistroManualTest extends TestCase
 {
+    use ConTablasDeProa;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -84,6 +87,8 @@ class GruposCopiaRegistroManualTest extends TestCase
                 'database/migrations/2026_12_17_000001_create_indicadores_tables.php',
             ],
         ])->assertSuccessful();
+
+        $this->crearTablasDeProa();
 
         Schema::table('users', function (Blueprint $t) {
             if (! Schema::hasColumn('users', 'rol')) {

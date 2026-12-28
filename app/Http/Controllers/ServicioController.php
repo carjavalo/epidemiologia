@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
@@ -153,11 +154,13 @@ class ServicioController extends Controller
                 return redirect()->back()->withErrors($validator)->withInput();
             }
 
-            $anterior = $servicio->nombre;
-            $servicio->update($this->datos($request));
+            $n = DB::transaction(function () use ($request, $servicio) {
+                $anterior = $servicio->nombre;
+                $servicio->update($this->datos($request));
 
-            // Si cambió el nombre, sus textos y sus registros se van con él.
-            $n = $anterior !== $servicio->nombre ? TextosServicio::renombrar($anterior, $servicio) : 0;
+                // Si cambió el nombre, sus textos y sus registros se van con él.
+                return $anterior !== $servicio->nombre ? TextosServicio::renombrar($anterior, $servicio) : 0;
+            });
 
             return redirect()->route('servicios.index')->with('success', 'Servicio actualizado correctamente.'
                 . ($n > 0 ? " {$n} registro(s) muestran ya el nombre nuevo." : ''));
