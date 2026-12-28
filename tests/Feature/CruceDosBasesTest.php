@@ -463,16 +463,73 @@ class CruceDosBasesTest extends TestCase
         $this->assertSame(Paciente::sole()->id, EpidemiologiaRegistro::sole()->paciente_id);
     }
 
-    public function test_un_archivo_en_el_campo_del_otro_no_guarda_nada(): void
+    public function test_un_archivo_en_el_campo_del_otro_se_importa_como_lo_que_es(): void
     {
-        $this->importar($this->proa())->assertSessionHasErrors('archivo_epidemiologia');
-        $this->importar(proa: $this->micro())->assertSessionHasErrors('archivo_proa');
-        $this->importar($this->micro(), UploadedFile::fake()->createWithContent('otro.txt', "hola\nmundo"))
-            ->assertSessionHasErrors('archivo_proa');
+        $this->importar($this->micro(), $this->proa());
+        $enSuCampo = $this->foto();
+
+        // PROA primero y en el campo de microbiología; después, microbiología en el de PROA.
+        $this->vaciarTodo();
+        $this->importar($this->proa())->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'El archivo del campo microbiología era de PROA'));
+        $this->assertSame([1, 1, 0], [Paciente::count(), Procedimiento::count(), EpidemiologiaRegistro::count()]);
+        $this->importar(proa: $this->micro())->assertSessionHasNoErrors();
+        $this->assertEquals($enSuCampo, $this->foto());
+
+        $this->vaciarTodo();
+        $this->importar($this->proa(), $this->micro())->assertSessionHasNoErrors();
+        $this->assertEquals($enSuCampo, $this->foto());
+    }
+
+    public function test_un_archivo_que_no_es_ninguno_de_los_dos_no_guarda_nada(): void
+    {
+        $otro = fn (string $texto) => UploadedFile::fake()->createWithContent('otro.txt', $texto);
+
+        $this->importar($this->micro(), $otro("hola\nmundo"))->assertSessionHasErrors('archivo_proa');
+        $this->importar($otro('a|b|c'))->assertSessionHasErrors(['archivo_epidemiologia' => 'Ese archivo no es ninguno de los dos. '
+            . 'Para ser el de microbiología le faltan sus columnas (documento, fecha de toma, microorganismo). '
+            . 'Para ser el de PROA, la línea 1 trae 3 campos y se esperan 20.']);
+        $this->importar($otro(''))->assertSessionHasErrors('archivo_epidemiologia');
+        // Con «AM/PM» no se sabe si es 8 de marzo o 3 de agosto: no se adivina.
+        $this->importar(proa: $this->proa(['fecha' => '8/3/2025 12:02:56 AM']))->assertSessionHasErrors('archivo_proa');
+        $this->importar($this->proa(), $this->proa(['doc' => '1000002']))->assertSessionHasErrors('archivo_proa');
         $this->importar(proa: UploadedFile::fake()->create('servinte.xlsx', 5))->assertSessionHasErrors('archivo_proa');
         $this->importar()->assertSessionHasErrors('archivo_epidemiologia');
 
         $this->assertSame([0, 0, 0], [Paciente::count(), Procedimiento::count(), EpidemiologiaRegistro::count()]);
+    }
+
+    /** Abrirlo y guardarlo en Excel o el Bloc de notas le cambia la forma, no las órdenes. */
+    public function test_el_txt_de_proa_guardado_otra_vez_da_las_mismas_ordenes(): void
+    {
+        $linea = $this->orden(['nombre' => 'ÁNGELA', 'fecha' => '2025-08-03 00:02:56']);
+        $this->importar(proa: UploadedFile::fake()->createWithContent('antibiotico.txt', mb_convert_encoding($linea, 'Windows-1252', 'UTF-8')));
+        $original = $this->foto();
+
+        $variantes = [
+            'tabulaciones'  => str_replace('|', "\t", $linea),
+            'punto y coma'  => str_replace('|', ';', $linea),
+            'comillas'      => '"' . str_replace('|', '"|"', $linea) . '"',
+            'milisegundos'  => str_replace('00:02:56', '00:02:56.000', $linea),
+            'ISO'           => str_replace('2025-08-03 00', '2025-08-03T00', $linea),
+            'día primero'   => str_replace('2025-08-03', '03-08-2025', $linea),
+            'a. m.'         => str_replace('2025-08-03 00:02:56', '3/08/2025 12:02:56 a. m.', $linea),
+            'UTF-8'         => "\xEF\xBB\xBF" . $linea,
+            'Unicode'       => "\xFF\xFE" . mb_convert_encoding($linea, 'UTF-16LE', 'UTF-8'),
+        ];
+
+        foreach ($variantes as $cual => $texto) {
+            $archivo = fn () => UploadedFile::fake()->createWithContent('antibiotico.txt', $texto);
+
+            // Encima del original no duplica nada…
+            $this->importar(proa: $archivo())->assertSessionHasNoErrors()
+                ->assertSessionHas('resultado_proa', fn ($r) => $r['procesados'] === 0 && $r['repetidas'] === 1);
+
+            // …y solo, deja lo mismo.
+            $this->vaciarTodo();
+            $this->importar(proa: $archivo());
+            $this->assertEquals($original, $this->foto(), $cual);
+        }
     }
 
     public function test_una_linea_mala_se_avisa_y_las_demas_entran(): void

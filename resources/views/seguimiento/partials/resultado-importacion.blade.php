@@ -19,6 +19,14 @@
                     <div><dt>Pacientes nuevos</dt><dd>{{ $riN($riMicro['pacientesCreados']) }}</dd></div>
                     <div @class(['ri-ojo' => $riMicro['omitidos'] > 0])><dt>Omitidos</dt><dd>{{ $riN($riMicro['omitidos']) }}</dd></div>
                 </dl>
+                @isset($riMicro['hoja'])
+                    <p>
+                        Se leyó la hoja «{{ $riMicro['hoja'] }}».
+                        @if($riMicro['repetidas'] > 0)
+                            {{ $riN($riMicro['repetidas']) }} fila(s) eran copias idénticas de otras y se tomaron una sola vez.
+                        @endif
+                    </p>
+                @endisset
             </section>
         @endif
 

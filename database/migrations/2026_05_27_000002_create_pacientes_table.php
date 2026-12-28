@@ -22,6 +22,20 @@ return new class extends Migration
             $table->index('id_historia');
             $table->index('nombre');
         });
+
+        // La llave que la migración anterior no pudo poner en una base nueva.
+        if (Schema::getConnection()->getDriverName() !== 'sqlite'
+            && Schema::hasTable('seguimiento_microbiologico') && ! $this->tieneLlave()) {
+            Schema::table('seguimiento_microbiologico', function (Blueprint $table) {
+                $table->foreign('paciente_id')->references('id')->on('pacientes')->nullOnDelete();
+            });
+        }
+    }
+
+    private function tieneLlave(): bool
+    {
+        return collect(Schema::getForeignKeys('seguimiento_microbiologico'))
+            ->contains(fn ($llave) => $llave['columns'] === ['paciente_id']);
     }
 
     public function down(): void

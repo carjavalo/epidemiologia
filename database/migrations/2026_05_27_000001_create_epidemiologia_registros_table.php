@@ -100,10 +100,14 @@ return new class extends Migration
 
             $table->timestamps();
 
-            $table->foreign('paciente_id')
-                ->references('id')
-                ->on('pacientes')
-                ->nullOnDelete();
+            // En una base nueva `pacientes` se crea en la migración siguiente, y
+            // MySQL no acepta una llave a una tabla que no existe: la pone ella.
+            if (Schema::getConnection()->getDriverName() === 'sqlite' || Schema::hasTable('pacientes')) {
+                $table->foreign('paciente_id')
+                    ->references('id')
+                    ->on('pacientes')
+                    ->nullOnDelete();
+            }
 
             // Índices para búsquedas frecuentes
             $table->index('paciente_id');

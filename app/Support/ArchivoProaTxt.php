@@ -9,7 +9,9 @@ use App\Models\Procedimiento;
  * que es el archivo que alimenta el bloque PROA. Solo lee: no toca la base.
  *
  * El archivo no trae encabezado. Son 20 campos separados por | (la línea
- * termina en otro | y por eso salen 21), en Windows-1252:
+ * termina en otro | y por eso salen 21), en Windows-1252. También se lee si
+ * alguien lo abrió y lo volvió a guardar desde Excel o el Bloc de notas, que
+ * cambian el separador, las comillas, las fechas o la codificación:
  *
  *    0 código del medicamento     10 nombre
  *    1 código de la sala          11 primer apellido
@@ -29,7 +31,8 @@ use App\Models\Procedimiento;
  */
 class ArchivoProaTxt
 {
-    private const SEPARADOR = '|';
+    /** El del hospital es |; los otros son los que deja Excel al guardar. */
+    private const SEPARADORES = ['|', "\t", ';'];
 
     /** Campos que debe traer cada línea (el 21.º, vacío, es opcional). */
     private const CAMPOS = 20;
@@ -37,21 +40,28 @@ class ArchivoProaTxt
     /** Formatos de fecha del archivo; el primero que calce gana. */
     private const FORMATOS = [
         'Y-m-d H:i:s', 'Y/m/d H:i:s', 'Y-m-d H:i', 'Y/m/d H:i', 'Y-m-d', 'Y/m/d',
-        'd/m/Y H:i:s', 'd/m/Y H:i', 'd/m/Y',
+        'd/m/Y H:i:s', 'd/m/Y H:i', 'd/m/Y', 'd-m-Y H:i:s', 'd-m-Y H:i', 'd-m-Y',
+    ];
+
+    /** Con «a. m.» / «p. m.», como las escribe Windows en español. */
+    private const FORMATOS_12_HORAS = [
+        'd/m/Y h:i:s A', 'd/m/Y h:i A', 'd-m-Y h:i:s A', 'd-m-Y h:i A', 'Y-m-d h:i:s A', 'Y/m/d h:i:s A',
     ];
 
     /**
-     * ¿El contenido tiene la forma de este archivo? Sirve para avisar cuando
-     * alguien sube el archivo en el campo equivocado, en vez de crear pacientes
-     * con datos corridos de columna.
+     * ¿El contenido tiene la forma de este archivo? Con esto se sabe cuál de
+     * los dos se subió, esté en el campo que esté, en vez de crear pacientes con
+     * datos corridos de columna.
      */
     public static function reconoce(string $contenido): bool
     {
         $revisadas = 0;
         $validas = 0;
+        $lineas = self::lineas($contenido);
+        $separador = self::separador($lineas);
 
-        foreach (self::lineas($contenido) as $linea) {
-            $c = self::campos($linea);
+        foreach ($lineas as $linea) {
+            $c = self::campos($linea, $separador);
 
             if (self::esEncabezado($c)) {
                 continue;
@@ -67,6 +77,24 @@ class ArchivoProaTxt
         }
 
         return $revisadas > 0 && $validas * 2 >= $revisadas;
+    }
+
+    /** Por qué reconoce() dijo que no, para que se pueda corregir el archivo. */
+    public static function motivoDeRechazo(string $contenido): string
+    {
+        $lineas = self::lineas($contenido);
+        $separador = self::separador($lineas);
+
+        foreach ($lineas as $numero => $linea) {
+            $c = self::campos($linea, $separador);
+            $motivo = self::esEncabezado($c) ? null : self::motivoParaOmitir($c);
+
+            if ($motivo !== null) {
+                return "la línea {$numero} {$motivo}";
+            }
+        }
+
+        return 'no trae ninguna orden.';
     }
 
     /**
@@ -86,9 +114,11 @@ class ArchivoProaTxt
         $lineas = 0;
         $omitidas = 0;
         $unidas = 0;
+        $filas = self::lineas($contenido);
+        $separador = self::separador($filas);
 
-        foreach (self::lineas($contenido) as $numero => $linea) {
-            $c = self::campos($linea);
+        foreach ($filas as $numero => $linea) {
+            $c = self::campos($linea, $separador);
 
             if (self::esEncabezado($c)) {
                 continue;
@@ -139,19 +169,30 @@ class ArchivoProaTxt
         ]));
     }
 
-    /** @return array<int, string> número de línea (desde 1) => texto */
-    private static function lineas(string $contenido): array
+    /** El texto en UTF-8 y sin la marca que Windows pone al comienzo. */
+    public static function aUtf8(string $contenido): string
     {
+        // «Unicode» en el Bloc de notas y «Texto Unicode» en Excel son UTF-16.
+        foreach (["\xFF\xFE" => 'UTF-16LE', "\xFE\xFF" => 'UTF-16BE'] as $marca => $codificacion) {
+            if (str_starts_with($contenido, $marca)) {
+                return mb_convert_encoding(substr($contenido, 2), 'UTF-8', $codificacion);
+            }
+        }
+
         if (str_starts_with($contenido, "\xEF\xBB\xBF")) {
             $contenido = substr($contenido, 3);
         }
 
-        if (! mb_check_encoding($contenido, 'UTF-8')) {
-            $contenido = mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252');
-        }
+        return mb_check_encoding($contenido, 'UTF-8')
+            ? $contenido
+            : mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252');
+    }
 
+    /** @return array<int, string> número de línea (desde 1) => texto */
+    private static function lineas(string $contenido): array
+    {
         $lineas = [];
-        foreach (preg_split('/\r\n|\r|\n/', $contenido) as $i => $linea) {
+        foreach (preg_split('/\r\n|\r|\n/', self::aUtf8($contenido)) as $i => $linea) {
             if (trim($linea) !== '') {
                 $lineas[$i + 1] = $linea;
             }
@@ -160,14 +201,35 @@ class ArchivoProaTxt
         return $lineas;
     }
 
-    /** @return array<int, ?string> campos sin espacios sobrantes; vacío = null */
-    private static function campos(string $linea): array
+    /** El que más líneas parte en los campos esperados; si empatan, el del hospital. */
+    private static function separador(array $lineas): string
+    {
+        $mejor = self::SEPARADORES[0];
+        $aciertos = 0;
+
+        foreach (self::SEPARADORES as $separador) {
+            $n = count(array_filter(array_slice($lineas, 0, 20),
+                fn ($l) => substr_count($l, $separador) >= self::CAMPOS - 1));
+            if ($n > $aciertos) {
+                [$mejor, $aciertos] = [$separador, $n];
+            }
+        }
+
+        return $mejor;
+    }
+
+    /** @return array<int, ?string> campos sin comillas ni espacios sobrantes; vacío = null */
+    private static function campos(string $linea, string $separador): array
     {
         return array_map(function ($v) {
             $v = trim(preg_replace('/\s+/u', ' ', $v) ?? $v);
 
+            if (strlen($v) > 1 && $v[0] === '"' && $v[-1] === '"') {
+                $v = trim(str_replace('""', '"', substr($v, 1, -1)));
+            }
+
             return $v === '' ? null : $v;
-        }, explode(self::SEPARADOR, $linea));
+        }, explode($separador, $linea));
     }
 
     /** La plantilla del repositorio sí trae títulos; el archivo real no. */
@@ -256,11 +318,21 @@ class ArchivoProaTxt
     /** Fecha válida del calendario, o null. Nunca «corrige» una fecha imposible. */
     private static function fechaHora(?string $valor): ?\DateTimeImmutable
     {
-        if ($valor === null) {
+        if ($valor === null || str_contains($valor, "\0")) {
             return null;
         }
 
-        foreach (self::FORMATOS as $formato) {
+        // «2025-08-03T00:02:56.000» es la misma hora con otra escritura.
+        $valor = preg_replace(['/^(\d{4}-\d\d-\d\d)T(?=\d)/', '/(:\d\d:\d\d)[.,]\d+$/'], ['$1 ', '$1'], $valor);
+
+        // Solo la forma en español: con «AM/PM» no se sabe si 8/3 es marzo o agosto.
+        $formatos = self::FORMATOS;
+        if (preg_match('/^(.+?) ?([ap])\. ?m\.$/iu', $valor, $m)) {
+            $valor = $m[1] . ' ' . strtoupper($m[2]) . 'M';
+            $formatos = self::FORMATOS_12_HORAS;
+        }
+
+        foreach ($formatos as $formato) {
             $f = \DateTimeImmutable::createFromFormat('!' . $formato, $valor);
             $errores = \DateTimeImmutable::getLastErrors();
 

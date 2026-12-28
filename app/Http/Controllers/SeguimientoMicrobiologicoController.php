@@ -23,6 +23,13 @@ class SeguimientoMicrobiologicoController extends Controller
         return view('seguimiento.importar');
     }
 
+    /**
+     * De dónde salieron las filas del último libro de Excel leído.
+     *
+     * @var array{hoja?: string, repetidas?: int, hojas?: string[]}
+     */
+    private array $lectura = [];
+
     /** Extensiones aceptadas para los archivos de importación. */
     private const EXTENSIONES = ['txt', 'csv', 'xlsx', 'ods'];
 
@@ -72,6 +79,7 @@ class SeguimientoMicrobiologicoController extends Controller
         'DOCUMENTO' => 'identificador_unico',
         'FECHA NACIMIENTO' => 'fecha_nacimiento',
         'FECHA DE NACIMIENTO' => 'fecha_nacimiento',
+        'F NAC' => 'fecha_nacimiento',
         'SEXO' => 'sexo',
         // Las cuatro formas en que el Excel de Epicenter titula la columna del
         // código interno del laboratorio. Ninguna es la historia clínica del
@@ -94,6 +102,7 @@ class SeguimientoMicrobiologicoController extends Controller
         'TIPO DE MUESTRA' => 'tipo_muestra',
         'N DE ACCESO REPORTE' => 'n_reporte',
         'N DE ACCESO' => 'n_reporte',
+        'N REPORTE' => 'n_reporte',
         'ID CLIENTE MUESTRA SEDE' => 'sede',
         'ID DEL CLIENTE DE LA MUESTRA' => 'sede',
         'SEDE' => 'sede',
@@ -113,6 +122,7 @@ class SeguimientoMicrobiologicoController extends Controller
         'RESISTENTES' => 'resistentes',
         'FARMACOS RESISTENTES' => 'resistentes',
         'MARCADORES' => 'marcadores_resistencia',
+        'MARCADORES DE RESISTENCIA' => 'marcadores_resistencia',
         'ABREVIATURAS DE LOS MARCADORES DE RESISTENCIA' => 'marcadores_resistencia',
         // Complementarios
         'PAIS DE ORIGEN' => 'pais_origen',
@@ -164,17 +174,36 @@ class SeguimientoMicrobiologicoController extends Controller
     private function mapaColumnas(array $encabezado): array
     {
         $mapa = [];
+        $titulos = [];
         foreach ($encabezado as $idx => $titulo) {
             if ($titulo === null || $titulo === '') {
                 continue;
             }
             $clave = $this->normalizarEncabezado((string) $titulo);
+            $titulos[$clave] ??= $idx;
             if (isset(self::MAPA_EPI[$clave])) {
                 $campo = self::MAPA_EPI[$clave];
                 if (!isset($mapa[$campo])) {
                     $mapa[$campo] = $idx; // la primera coincidencia gana
                 }
             }
+        }
+
+        // El libro «Seguimiento Microbiológico» titula el documento «ID» y el
+        // código del laboratorio «IDENTIFICADOR UNICO». Son nombres ambiguos:
+        // solo valen si no hay otro más claro, y el segundo, al lado del primero.
+        if (! isset($mapa['identificador_unico']) && isset($titulos['ID'])) {
+            $mapa['identificador_unico'] = $titulos['ID'];
+            if (isset($titulos['IDENTIFICADOR UNICO'])) {
+                $mapa['codigo_lis'] ??= $titulos['IDENTIFICADOR UNICO'];
+            }
+        }
+
+        // Ese libro deja sin título el número del cultivo, que va siempre entre
+        // el microorganismo y los sensibles.
+        if (! isset($mapa['cultivo_num']) && isset($mapa['microorganismo'], $mapa['sensibles'])
+            && $mapa['sensibles'] === $mapa['microorganismo'] + 2 && blank($encabezado[$mapa['microorganismo'] + 1] ?? null)) {
+            $mapa['cultivo_num'] = $mapa['microorganismo'] + 1;
         }
 
         return $mapa;
@@ -377,34 +406,39 @@ class SeguimientoMicrobiologicoController extends Controller
         @set_time_limit(0);
         @ini_set('memory_limit', '1024M');
 
-        $micro = $request->file('archivo_epidemiologia');
-        $proa  = $request->file('archivo_proa');
-
-        // Los dos archivos se revisan antes de guardar nada: uno puesto en el
-        // campo del otro crearía pacientes con los datos corridos de columna.
+        // Los dos archivos se revisan antes de guardar nada. Lo que manda es el
+        // contenido, no el campo: el de PROA puesto en microbiología (o al revés)
+        // se importa como lo que es, sin correr los datos de columna.
         $errores = [];
-        $filasMicro = [];
-        $textoProa = '';
+        $archivos = [];
+        $enOtroCampo = [];
 
-        if ($micro) {
-            try {
-                // En un libro de Excel se busca la hoja por nombre; si no existe, se usa la primera.
-                $filasMicro = $this->leerFilas($micro, 'EPIDEMIOLOGIA');
-                if (! $this->pareceMicrobiologia($filasMicro)) {
-                    $errores['archivo_epidemiologia'] = ArchivoProaTxt::reconoce((string) file_get_contents($micro->getRealPath()))
-                        ? 'Ese archivo es el de PROA. Súbelo en el campo PROA.'
-                        : 'Ese archivo no parece el de microbiología: no se encontraron sus columnas (documento, fecha de toma, microorganismo).';
-                }
-            } catch (\Throwable $e) {
-                Log::error('No se pudo leer el archivo de microbiología: ' . $e->getMessage());
-                $errores['archivo_epidemiologia'] = 'El archivo de microbiología no se pudo abrir. Revisa que no esté dañado.';
+        foreach (['archivo_epidemiologia' => 'microbiología', 'archivo_proa' => 'PROA'] as $campo => $delCampo) {
+            if (! $archivo = $request->file($campo)) {
+                continue;
             }
-        }
 
-        if ($proa) {
-            $textoProa = (string) file_get_contents($proa->getRealPath());
-            if (! ArchivoProaTxt::reconoce($textoProa)) {
-                $errores['archivo_proa'] = 'Ese archivo no es el .txt de antibióticos del hospital: no tiene su forma (20 campos separados por «|»).';
+            try {
+                [$tipo, $contenido] = $this->reconocerArchivo($archivo);
+            } catch (\DomainException $e) {
+                // El archivo está bien identificado y se sabe qué corregir.
+                $errores[$campo] = $e->getMessage();
+                continue;
+            } catch (\Throwable $e) {
+                Log::error("No se pudo leer el archivo de {$delCampo}: " . $e->getMessage());
+                $errores[$campo] = "El archivo de {$delCampo} no se pudo abrir. Revisa que no esté dañado.";
+                continue;
+            }
+
+            if ($tipo === null) {
+                $errores[$campo] = $contenido;
+            } elseif (isset($archivos[$tipo])) {
+                $errores[$campo] = "Los dos archivos son de {$tipo}. Súbelos uno por uno.";
+            } else {
+                $archivos[$tipo] = ['contenido' => $contenido, 'nombre' => $archivo->getClientOriginalName(), 'lectura' => $this->lectura];
+                if ($tipo !== $delCampo) {
+                    $enOtroCampo[] = "El archivo del campo {$delCampo} era de {$tipo} y se importó como {$tipo}.";
+                }
             }
         }
 
@@ -412,13 +446,16 @@ class SeguimientoMicrobiologicoController extends Controller
             return redirect()->back()->withErrors($errores + ['importacion' => 'No se importó nada.']);
         }
 
+        $micro = $archivos['microbiología'] ?? null;
+        $proa  = $archivos['PROA'] ?? null;
+
         $resultadoEpidemiologia = null;
         $resultadoProa = null;
         $fallos = [];
 
         if ($micro) {
             try {
-                $resultadoEpidemiologia = DB::transaction(fn () => $this->procesarEpidemiologia($filasMicro), ImportadorProaTxt::INTENTOS);
+                $resultadoEpidemiologia = DB::transaction(fn () => $this->procesarEpidemiologia($micro['contenido']), ImportadorProaTxt::INTENTOS) + $micro['lectura'];
             } catch (\Throwable $e) {
                 $fallos[] = $this->falloDeArchivo('microbiología', $e);
             }
@@ -426,7 +463,7 @@ class SeguimientoMicrobiologicoController extends Controller
 
         if ($proa) {
             try {
-                $resultadoProa = ImportadorProaTxt::importar($textoProa, $proa->getClientOriginalName());
+                $resultadoProa = ImportadorProaTxt::importar($proa['contenido'], $proa['nombre']);
             } catch (\Throwable $e) {
                 $fallos[] = $this->falloDeArchivo('PROA', $e);
             }
@@ -505,6 +542,7 @@ class SeguimientoMicrobiologicoController extends Controller
         $mensaje = $avisos
             ? 'Importación terminada con ' . count($avisos) . ' advertencia(s). Revisa el detalle.'
             : 'Importación terminada.';
+        $mensaje = implode(' ', [$mensaje, ...$enOtroCampo]);
         if ($cursosNuevos > 0) {
             $mensaje .= " Se detectaron {$cursosNuevos} curso(s) nuevo(s) de antibiótico: están en la campana de notificaciones.";
         }
@@ -541,6 +579,34 @@ class SeguimientoMicrobiologicoController extends Controller
         Log::error("Error importando {$cual}: " . $e->getMessage() . "\n" . $e->getTraceAsString());
 
         return "El archivo de {$cual} no se pudo importar y no se guardó nada de él. El detalle quedó en el registro del sistema.";
+    }
+
+    /**
+     * Cuál de los dos archivos es, por lo que trae adentro.
+     *
+     * @return array{0: ?string, 1: mixed} el tipo con su contenido listo para
+     *         importar, o null con el motivo por el que no es ninguno de los dos
+     */
+    private function reconocerArchivo(\Illuminate\Http\UploadedFile $archivo): array
+    {
+        // En un libro de Excel se busca la hoja por nombre; si no existe, por sus columnas.
+        $filas = $this->leerFilas($archivo, 'EPIDEMIOLOGIA');
+        if ($this->pareceMicrobiologia($filas)) {
+            return ['microbiología', $filas];
+        }
+
+        $motivo = 'Ese archivo no es ninguno de los dos. Para ser el de microbiología le faltan sus columnas '
+            . '(documento, fecha de toma, microorganismo).';
+
+        if (! in_array(strtolower($archivo->getClientOriginalExtension()), ['txt', 'csv'], true)) {
+            return [null, $motivo . ' Se buscaron en: ' . implode(', ', $this->lectura['hojas'] ?? []) . '. El de PROA se sube en .txt.'];
+        }
+
+        $texto = (string) file_get_contents($archivo->getRealPath());
+
+        return ArchivoProaTxt::reconoce($texto)
+            ? ['PROA', $texto]
+            : [null, $motivo . ' Para ser el de PROA, ' . ArchivoProaTxt::motivoDeRechazo($texto)];
     }
 
     /**
@@ -755,6 +821,7 @@ class SeguimientoMicrobiologicoController extends Controller
      */
     private function leerFilas($archivo, ?string $hojaPreferida = null): array
     {
+        $this->lectura = [];
         $ext = strtolower($archivo->getClientOriginalExtension());
 
         if (in_array($ext, ['xlsx', 'ods'], true)) {
@@ -766,57 +833,126 @@ class SeguimientoMicrobiologicoController extends Controller
 
     private function leerArchivo($archivo): string
     {
-        $contenido = file_get_contents($archivo->getRealPath());
-
-        if (!mb_check_encoding($contenido, 'UTF-8')) {
-            $contenido = mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252, ISO-8859-1, UTF-8');
-        }
-
-        return $contenido;
+        return ArchivoProaTxt::aUtf8((string) file_get_contents($archivo->getRealPath()));
     }
 
     /**
-     * Lee un libro de Excel/ODS. Si se indica una hoja preferida y existe, se usa
-     * esa; si no, se usa la primera hoja con datos.
+     * Las filas de microbiología de un libro de Excel/ODS. Se lee la hoja que se
+     * llame como $hojaPreferida; si ninguna se llama así, la primera que traiga
+     * las columnas de microbiología, porque delante suele haber una portada.
      */
     private function filasDesdeHojaCalculo(string $path, string $ext, ?string $hojaPreferida): array
     {
-        $reader = $ext === 'ods'
-            ? new \OpenSpout\Reader\ODS\Reader()
-            : new \OpenSpout\Reader\XLSX\Reader();
+        if (! extension_loaded('zip')) {
+            throw new \DomainException('Este servidor no puede abrir archivos de Excel: falta activar la extensión «zip» de PHP. '
+                . 'En el archivo php.ini, quita el «;» de la línea «;extension=zip» y reinicia el servidor.');
+        }
 
+        [$opciones, $lector] = $ext === 'ods'
+            ? [new \OpenSpout\Reader\ODS\Options(), \OpenSpout\Reader\ODS\Reader::class]
+            : [new \OpenSpout\Reader\XLSX\Options(), \OpenSpout\Reader\XLSX\Reader::class];
+        // Para que los avisos digan el número de fila que se ve en Excel.
+        $opciones->SHOULD_PRESERVE_EMPTY_ROWS = true;
+
+        $reader = new $lector($opciones);
         $reader->open($path);
 
-        $filasPrimera = [];
-        $filasPreferida = null;
-
-        foreach ($reader->getSheetIterator() as $sheet) {
-            $nombre = $this->normalizarTexto((string) $sheet->getName());
-            // Coincide por nombre exacto o parcial: "CONSOLIDADO_PROA" también sirve para "PROA".
-            $esPreferida = $hojaPreferida && str_contains($nombre, $this->normalizarTexto($hojaPreferida));
-
-            if (!$esPreferida && !empty($filasPrimera)) {
-                continue; // ya tenemos una primera hoja con datos
+        try {
+            $nombres = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                $nombres[] = (string) $sheet->getName();
             }
 
-            $filas = [];
-            foreach ($sheet->getRowIterator() as $row) {
-                $filas[] = array_map([$this, 'normalizarCelda'], $row->toArray());
+            $preferida = null;
+            foreach ($nombres as $nombre) {
+                // Por nombre exacto o parcial: también sirve "CONSOLIDADO_EPIDEMIOLOGIA".
+                if ($hojaPreferida && str_contains($this->normalizarTexto($nombre), $this->normalizarTexto($hojaPreferida))) {
+                    $preferida = $nombre;
+                    break;
+                }
             }
 
-            if ($esPreferida) {
-                $filasPreferida = $filas;
-                break;
+            foreach ($reader->getSheetIterator() as $sheet) {
+                $nombre = (string) $sheet->getName();
+                if ($preferida !== null && $nombre !== $preferida) {
+                    continue;
+                }
+
+                [$filas, $repetidas] = $this->filasDeHoja($sheet);
+                if ($this->pareceMicrobiologia($filas)) {
+                    $this->lectura = ['hoja' => $nombre, 'repetidas' => $repetidas];
+
+                    return $filas;
+                }
             }
 
-            if (empty($filasPrimera)) {
-                $filasPrimera = $filas;
+            $this->lectura = ['hojas' => $preferida !== null ? [$preferida] : $nombres];
+
+            return [];
+        } finally {
+            $reader->close();
+        }
+    }
+
+    /** Filas con las que se decide si una hoja es la de microbiología. */
+    private const FILAS_DE_PRUEBA = 40;
+
+    /**
+     * Filas con datos de una hoja, cada una en su posición (0 = fila 1). Una
+     * hoja que no parece de microbiología se deja en las primeras.
+     *
+     * Las filas idénticas entran una sola vez, en el lugar de la última: el
+     * laboratorio pega el mismo listado varias veces y guardar cien mil filas
+     * para quedar en nueve mil no cambia nada, solo demora.
+     *
+     * @return array{0: array<int, array>, 1: int} las filas y cuántas sobraban
+     */
+    private function filasDeHoja(\OpenSpout\Reader\SheetInterface $sheet): array
+    {
+        $filas = [];
+        $vistas = [];
+        $repetidas = 0;
+        $leidas = 0;
+        $numero = 0;
+
+        try {
+            foreach ($sheet->getRowIterator() as $numero => $row) {
+                $fila = array_map(fn ($celda) => $this->normalizarCelda(
+                    // De una fórmula interesa su resultado, no el texto «=SI(…)».
+                    $celda instanceof \OpenSpout\Common\Entity\Cell\FormulaCell ? $celda->getComputedValue() : $celda->getValue()
+                ), $row->getCells());
+
+                if ($this->filaVacia($fila)) {
+                    continue;
+                }
+
+                $leidas++;
+                $posicion = $numero - 1;
+                $huella = md5(serialize($fila));
+
+                if (isset($vistas[$huella])) {
+                    $repetidas++;
+                    if ($vistas[$huella] === array_key_first($filas)) {
+                        continue; // los títulos se quedan arriba
+                    }
+                    unset($filas[$vistas[$huella]]);
+                }
+
+                $filas[$posicion] = $fila;
+                $vistas[$huella] = $posicion;
+
+                if ($leidas === self::FILAS_DE_PRUEBA && ! $this->pareceMicrobiologia($filas)) {
+                    break;
+                }
+            }
+        } catch (\OpenSpout\Reader\Exception\InvalidValueException $e) {
+            if ($this->pareceMicrobiologia($filas)) {
+                throw new \DomainException("En la hoja «{$sheet->getName()}», justo después de la fila {$numero}, hay una celda con formato "
+                    . "de fecha que no es una fecha («{$e->getInvalidValue()}»). Corrígela en Excel y vuelve a subir el archivo.");
             }
         }
 
-        $reader->close();
-
-        return $filasPreferida ?? $filasPrimera;
+        return [$filas, $repetidas];
     }
 
     /** Errores de fórmula de Excel que deben tratarse como celda vacía. */
@@ -930,9 +1066,9 @@ class SeguimientoMicrobiologicoController extends Controller
         // Si la primera fila es un encabezado, mapear las columnas por nombre.
         // Así el archivo puede traer las columnas en otro orden o cantidad.
         $mapa = [];
-        $filas = array_values($filas);
-        if (!empty($filas) && $this->esEncabezado($filas[0])) {
-            $posible = $this->mapaColumnas($filas[0]);
+        $primera = reset($filas);
+        if ($primera !== false && $this->esEncabezado($primera)) {
+            $posible = $this->mapaColumnas($primera);
             if (isset($posible['identificador_unico'])) {
                 $mapa = $posible;
             }

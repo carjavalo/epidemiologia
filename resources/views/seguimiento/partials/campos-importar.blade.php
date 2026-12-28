@@ -7,7 +7,8 @@
      Espera: $prefijo, para no repetir ids si los dos formularios coinciden. --}}
 <p class="text-muted small">
     Sube uno solo o los dos, en el orden que quieras. El paciente se crea con el primer
-    archivo que lo traiga y el otro lo completa.
+    archivo que lo traiga y el otro lo completa. Si uno queda en el campo del otro, se
+    reconoce igual.
 </p>
 
 @error('importacion')

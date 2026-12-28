@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\Estandarizador;
 use App\Support\ProaCursos;
 use App\Support\TextosServicio;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\ConDosBases;
 use Tests\TestCase;
@@ -321,11 +322,11 @@ class RegistrosDosBasesTest extends TestCase
 
     public function test_un_archivo_rechazado_dice_por_que_dentro_de_la_ventana(): void
     {
-        $html = $this->followingRedirects()->post(route('seguimiento.importar.procesar'), ['archivo_proa' => $this->micro()],
+        $html = $this->followingRedirects()->post(route('seguimiento.importar.procesar'), ['archivo_proa' => UploadedFile::fake()->createWithContent('otro.txt', 'a|b|c')],
             ['referer' => route('procedimientos.index')])->assertOk()->getContent();
 
         $ventana = substr($html, strpos($html, 'id="modalImportarBases"'));
-        $this->assertStringContainsString('Ese archivo no es el .txt de antibióticos', $ventana);
+        $this->assertStringContainsString('la línea 1 trae 3 campos y se esperan 20.', $ventana);
         $this->assertStringContainsString('No se importó nada.', $ventana);
     }
 
