@@ -32,7 +32,14 @@
 
         @if($riProa)
             <section class="ri-base ri-base--proa">
-                <h4>PROA <small>órdenes {{ \App\Support\ImportadorProaTxt::periodo($riProa['desde'], $riProa['hasta']) }}</small></h4>
+                @php($riArchivos = $riProa['archivos'] ?? [])
+                <h4>
+                    PROA
+                    <small>
+                        @if(count($riArchivos) > 1){{ $riN(count($riArchivos)) }} archivos, @endif
+                        órdenes {{ \App\Support\ImportadorProaTxt::periodo($riProa['desde'], $riProa['hasta']) }}
+                    </small>
+                </h4>
                 <dl>
                     <div><dt>Órdenes nuevas</dt><dd>{{ $riN($riProa['procesados']) }}</dd></div>
                     <div><dt>Ya estaban</dt><dd>{{ $riN($riProa['repetidas']) }}</dd></div>
@@ -42,6 +49,27 @@
                 </dl>
                 @if($riProa['unidas'] > 0)
                     <p>{{ $riN($riProa['unidas']) }} línea(s) repetían una orden con otro diagnóstico y se unieron a ella.</p>
+                @endif
+                @if(count($riArchivos) > 1)
+                    <details class="ri-archivos">
+                        <summary>Ver archivo por archivo</summary>
+                        <div>
+                            <table>
+                                <thead><tr><th>Archivo</th><th>Órdenes</th><th>Nuevas</th><th>Ya estaban</th><th>Omitidas</th></tr></thead>
+                                <tbody>
+                                    @foreach($riArchivos as $riA)
+                                        <tr>
+                                            <td>{{ $riA['archivo'] }}</td>
+                                            <td>{{ \App\Support\ImportadorProaTxt::periodo($riA['desde'], $riA['hasta']) }}</td>
+                                            <td>{{ $riN($riA['procesados']) }}</td>
+                                            <td>{{ $riN($riA['repetidas']) }}</td>
+                                            <td @class(['ri-ojo' => $riA['omitidas'] > 0])>{{ $riN($riA['omitidas']) }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
                 @endif
             </section>
         @endif
@@ -86,6 +114,15 @@
         .ri .ri-ojo dd { color: #96322f; }
         .ri p { margin: 8px 0 0; font-size: .86rem; color: #454b56; }
         .ri .ri-cruce { margin-top: 16px; padding-top: 14px; border-top: 1px solid #eef0f5; font-size: .9rem; }
+        .ri-archivos { margin-top: 12px; font-size: .86rem; }
+        .ri-archivos summary { cursor: pointer; font-weight: 600; color: #23694b; }
+        /* Ancho 0 y mínimo 100 %: la tabla se desliza aquí adentro y no ensancha la página. */
+        .ri-archivos > div { width: 0; min-width: 100%; max-height: 320px; overflow: auto; margin-top: 8px; }
+        .ri-archivos table { min-width: 100%; border-collapse: collapse; color: #454b56; font-variant-numeric: tabular-nums; }
+        .ri-archivos th { position: sticky; top: 0; background: #fff; font-weight: 600; color: #5b6373; }
+        .ri-archivos th, .ri-archivos td { padding: 5px 16px 5px 0; border-bottom: 1px solid #eef0f5; text-align: left; white-space: nowrap; }
+        .ri-archivos :is(th, td):nth-child(n+3) { text-align: right; }
+        .ri-archivos .ri-ojo { font-weight: 700; color: #96322f; }
         .ri-avisos { margin-top: 12px; font-size: .86rem; }
         .ri-avisos summary { cursor: pointer; font-weight: 600; color: #8a5a10; }
         .ri-avisos ul { max-height: 300px; overflow-y: auto; margin: 8px 0 0; padding-left: 18px; color: #454b56; }

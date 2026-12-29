@@ -519,19 +519,6 @@
     @endif
     <script>
         $(document).ready(function () {
-            // Nombre del archivo elegido en cada campo
-            $('#form-importar-bases .custom-file-input').on('change', function () {
-                var nombre = this.files.length ? this.files[0].name : '';
-                $(this).next('.custom-file-label').text(nombre || 'Seleccionar archivo...');
-            });
-
-            // Un solo envío: los archivos grandes tardan y el botón se vuelve a pulsar
-            $('#form-importar-bases').on('submit', function () {
-                $('#btnImportar').prop('disabled', true).html(
-                    '<span class="spinner-border spinner-border-sm mr-1" role="status"></span> Importando...'
-                );
-            });
-
             // Vaciar una base completa: exige escribir ELIMINAR
             $('.form-vaciar').on('submit', function (e) {
                 e.preventDefault();

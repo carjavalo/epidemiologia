@@ -12,6 +12,8 @@ use App\Support\ImportadorProaTxt;
 use App\Support\MaestroPacientes;
 use App\Support\ReflejoProa;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -35,7 +37,8 @@ class SeguimientoMicrobiologicoController extends Controller
 
     /**
      * Posición por defecto de cada campo de epidemiología (layout de la plantilla).
-     * Solo se usa cuando el archivo NO trae fila de encabezados.
+     * Solo se usa cuando el archivo NO trae fila de encabezados, como el listado
+     * que el laboratorio exporta en .csv.
      */
     private const POSICIONES_EPI = [
         'nombre' => 0, 'identificador_unico' => 1, 'fecha_nacimiento' => 2, 'sexo' => 3,
@@ -381,20 +384,27 @@ class SeguimientoMicrobiologicoController extends Controller
      * paciente se crea con el primer archivo que lo traiga y el otro lo completa
      * (ver MaestroPacientes). Al terminar se cruzan por fecha (ver CruceFechas).
      *
-     * Cada archivo se guarda completo o no se guarda, y si uno falla el otro
-     * no se pierde.
+     * De PROA pueden venir varios archivos, porque el hospital saca uno por día.
+     * Cada archivo se guarda completo o no se guarda, y si uno falla los otros
+     * no se pierden.
      */
     public function importar(Request $request)
     {
-        $validator = Validator::make($request->all(), [
+        try {
+            $deProa = $this->archivosProa($request);
+        } catch (\DomainException $e) {
+            return redirect()->back()->withErrors(['archivo_proa' => $e->getMessage(), 'importacion' => 'No se importó nada.']);
+        }
+
+        $deMicro = $request->file('archivo_epidemiologia');
+        $validator = Validator::make(['archivo_epidemiologia' => $deMicro, 'archivo_proa' => $deProa], [
+            // Los de PROA se revisan uno por uno más abajo.
             'archivo_epidemiologia' => ['required_without:archivo_proa', 'nullable', 'file', $this->reglaExtension()],
-            'archivo_proa'          => ['nullable', 'file', $this->reglaExtension(['txt'])],
             // EXCEL DE SERVINTE (desactivado):
             // 'archivo_servinte' => ['nullable', 'file', $this->reglaExtension()],
         ], [
             'archivo_epidemiologia.required_without' => 'Selecciona al menos un archivo: el de microbiología, el de PROA, o los dos.',
             'archivo_epidemiologia.uploaded'         => 'El archivo de microbiología no se pudo subir. Puede ser más grande de lo que permite el servidor.',
-            'archivo_proa.uploaded'                  => 'El archivo de PROA no se pudo subir. Puede ser más grande de lo que permite el servidor.',
         ]);
 
         if ($validator->fails()) {
@@ -406,51 +416,65 @@ class SeguimientoMicrobiologicoController extends Controller
         @set_time_limit(0);
         @ini_set('memory_limit', '1024M');
 
-        // Los dos archivos se revisan antes de guardar nada. Lo que manda es el
+        // Todos los archivos se revisan antes de guardar nada. Lo que manda es el
         // contenido, no el campo: el de PROA puesto en microbiología (o al revés)
         // se importa como lo que es, sin correr los datos de columna.
         $errores = [];
         $archivos = [];
         $enOtroCampo = [];
 
-        foreach (['archivo_epidemiologia' => 'microbiología', 'archivo_proa' => 'PROA'] as $campo => $delCampo) {
-            if (! $archivo = $request->file($campo)) {
-                continue;
-            }
+        foreach ([['archivo_epidemiologia', 'microbiología', array_filter([$deMicro])], ['archivo_proa', 'PROA', $deProa]] as [$campo, $delCampo, $subidos]) {
+            foreach ($subidos as $archivo) {
+                $nombre = $archivo->getClientOriginalName();
+                $cual = count($subidos) > 1 ? "«{$nombre}»: " : '';
 
-            try {
-                [$tipo, $contenido] = $this->reconocerArchivo($archivo);
-            } catch (\DomainException $e) {
-                // El archivo está bien identificado y se sabe qué corregir.
-                $errores[$campo] = $e->getMessage();
-                continue;
-            } catch (\Throwable $e) {
-                Log::error("No se pudo leer el archivo de {$delCampo}: " . $e->getMessage());
-                $errores[$campo] = "El archivo de {$delCampo} no se pudo abrir. Revisa que no esté dañado.";
-                continue;
-            }
+                if (! $archivo->isValid()) {
+                    $errores[$campo][] = "{$cual}El archivo de {$delCampo} no se pudo subir. Puede ser más grande de lo que permite el servidor.";
+                    continue;
+                }
+                if ($delCampo === 'PROA' && strtolower($archivo->getClientOriginalExtension()) !== 'txt') {
+                    $errores[$campo][] = "{$cual}El archivo debe ser .txt";
+                    continue;
+                }
 
-            if ($tipo === null) {
-                $errores[$campo] = $contenido;
-            } elseif (isset($archivos[$tipo])) {
-                $errores[$campo] = "Los dos archivos son de {$tipo}. Súbelos uno por uno.";
-            } else {
-                $archivos[$tipo] = ['contenido' => $contenido, 'nombre' => $archivo->getClientOriginalName(), 'lectura' => $this->lectura];
-                if ($tipo !== $delCampo) {
-                    $enOtroCampo[] = "El archivo del campo {$delCampo} era de {$tipo} y se importó como {$tipo}.";
+                try {
+                    [$tipo, $contenido] = $this->reconocerArchivo($archivo);
+                } catch (\DomainException $e) {
+                    // El archivo está bien identificado y se sabe qué corregir.
+                    $errores[$campo][] = $cual . $e->getMessage();
+                    continue;
+                } catch (\Throwable $e) {
+                    Log::error("No se pudo leer el archivo de {$delCampo}: " . $e->getMessage());
+                    $errores[$campo][] = "{$cual}El archivo de {$delCampo} no se pudo abrir. Revisa que no esté dañado.";
+                    continue;
+                }
+
+                if ($tipo === null) {
+                    $errores[$campo][] = $cual . $contenido;
+                } elseif ($tipo === 'microbiología' && isset($archivos[$tipo])) {
+                    $errores[$campo][] = "{$cual}Hay más de un archivo de microbiología. Súbelos uno por uno.";
+                } else {
+                    $archivos[$tipo][] = ['contenido' => $contenido, 'nombre' => $nombre, 'lectura' => $this->lectura];
+                    if ($tipo !== $delCampo) {
+                        $enOtroCampo[] = $cual . "El archivo del campo {$delCampo} era de {$tipo} y se importó como {$tipo}.";
+                    }
                 }
             }
         }
 
         if ($errores) {
+            // Con decenas de archivos equivocados basta con nombrar los primeros.
+            $errores = array_map(fn ($e) => count($e) > 5
+                ? [...array_slice($e, 0, 5), 'Y otros ' . (count($e) - 5) . ' archivos con problemas.'] : $e, $errores);
+
             return redirect()->back()->withErrors($errores + ['importacion' => 'No se importó nada.']);
         }
 
-        $micro = $archivos['microbiología'] ?? null;
-        $proa  = $archivos['PROA'] ?? null;
+        $micro = $archivos['microbiología'][0] ?? null;
+        $proa  = $archivos['PROA'] ?? [];
 
         $resultadoEpidemiologia = null;
-        $resultadoProa = null;
+        $resultadosProa = [];
         $fallos = [];
 
         if ($micro) {
@@ -461,13 +485,15 @@ class SeguimientoMicrobiologicoController extends Controller
             }
         }
 
-        if ($proa) {
+        $sonVarios = count($proa) > 1;
+        foreach ($proa as $archivo) {
             try {
-                $resultadoProa = ImportadorProaTxt::importar($proa['contenido'], $proa['nombre']);
+                $resultadosProa[] = ImportadorProaTxt::importar($archivo['contenido'], $archivo['nombre'], $sonVarios);
             } catch (\Throwable $e) {
-                $fallos[] = $this->falloDeArchivo('PROA', $e);
+                $fallos[] = $this->falloDeArchivo($sonVarios ? "PROA «{$archivo['nombre']}»" : 'PROA', $e);
             }
         }
+        $resultadoProa = ImportadorProaTxt::sumar($resultadosProa);
 
         // EXCEL DE SERVINTE (desactivado). Iba después de guardar lo demás porque
         // son unas 120.000 filas y dejaba la base bloqueada durante el cargue:
@@ -510,7 +536,7 @@ class SeguimientoMicrobiologicoController extends Controller
                 $cursosNuevos = AlertasProa::avisarCursosNuevos($resultadoProa['nuevas'] ?? []);
             } catch (\Throwable $e) {
                 Log::error('Cruce de PROA y microbiología: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
-                $fallos[] = 'Los archivos se guardaron, pero no se pudieron cruzar. Vuelve a subir cualquiera de los dos para repetir el cruce.';
+                $fallos[] = 'Los archivos se guardaron, pero no se pudieron cruzar. Vuelve a subir los mismos archivos, todos, para repetir el cruce: no se duplica nada.';
             }
         }
 
@@ -533,7 +559,8 @@ class SeguimientoMicrobiologicoController extends Controller
                 'accion'      => 'importar',
                 'descripcion' => mb_substr('Importó ' . implode(' y ', array_filter([
                     $resultadoEpidemiologia ? "microbiología ({$resultadoEpidemiologia['procesados']} registro(s))" : null,
-                    $resultadoProa ? 'PROA ' . ImportadorProaTxt::periodo($resultadoProa['desde'], $resultadoProa['hasta'])
+                    $resultadoProa ? 'PROA ' . (count($resultadosProa) > 1 ? 'en ' . count($resultadosProa) . ' archivos ' : '')
+                        . ImportadorProaTxt::periodo($resultadoProa['desde'], $resultadoProa['hasta'])
                         . " ({$resultadoProa['procesados']} orden(es) nueva(s), {$resultadoProa['repetidas']} ya estaban)" : null,
                 ])) . '.', 0, 500),
             ]);
@@ -571,7 +598,7 @@ class SeguimientoMicrobiologicoController extends Controller
             ReflejoProa::dePacientes($pacientes);
 
             return $cruce;
-        });
+        }, ImportadorProaTxt::INTENTOS);
     }
 
     private function falloDeArchivo(string $cual, \Throwable $e): string
@@ -579,6 +606,53 @@ class SeguimientoMicrobiologicoController extends Controller
         Log::error("Error importando {$cual}: " . $e->getMessage() . "\n" . $e->getTraceAsString());
 
         return "El archivo de {$cual} no se pudo importar y no se guardó nada de él. El detalle quedó en el registro del sistema.";
+    }
+
+    /** @var resource[] los TXT que venían unidos; PHP los borra al terminar */
+    private array $temporales = [];
+
+    /**
+     * Los TXT de PROA del envío, ordenados por nombre: como trae la fecha, quedan
+     * del más viejo al más nuevo.
+     *
+     * PHP descarta SIN AVISAR los archivos que pasen de max_file_uploads (20 si
+     * nadie lo cambia), y un mes de PROA son 30. Por eso cuando son varios el
+     * navegador los manda pegados en `proa_unidos`, y en `proa_lista` el nombre y
+     * el tamaño de cada uno (ver campos-importar.blade.php). Aquí se separan.
+     *
+     * @return UploadedFile[]
+     */
+    private function archivosProa(Request $request): array
+    {
+        $archivos = Arr::wrap($request->file('archivo_proa'));
+
+        if ($request->filled('proa_lista')) {
+            $lista = json_decode((string) $request->input('proa_lista'), true);
+            $partes = Arr::wrap($request->file('proa_unidos'));
+            $unidos = implode('', array_map(fn ($p) => $p->isValid() ? $p->get() : '', $partes));
+
+            $sirve = is_array($lista) && array_filter($lista, fn ($a) => ! is_string($a['nombre'] ?? null)
+                || ! is_int($a['tamano'] ?? null) || $a['tamano'] < 0) === [];
+            if (! $sirve || array_sum(array_column($lista, 'tamano')) !== strlen($unidos)) {
+                throw new \DomainException('Los archivos de PROA llegaron incompletos. Vuelve a subirlos.');
+            }
+
+            $desde = 0;
+            foreach ($lista as ['nombre' => $nombre, 'tamano' => $tamano]) {
+                $this->temporales[] = $temporal = tmpfile();
+                fwrite($temporal, substr($unidos, $desde, $tamano));
+                $archivos[] = new UploadedFile(stream_get_meta_data($temporal)['uri'], $nombre, 'text/plain', null, true);
+                $desde += $tamano;
+            }
+        } elseif (count($archivos) > 1
+            && count($archivos) + (int) $request->hasFile('archivo_epidemiologia') >= ($tope = (int) ini_get('max_file_uploads'))) {
+            // Llegaron sin unir y justo hasta el tope: no hay forma de saber si faltan.
+            throw new \DomainException("El servidor recibe hasta {$tope} archivos por envío y pudieron faltar algunos. Súbelos en grupos más pequeños.");
+        }
+
+        usort($archivos, fn ($a, $b) => strnatcasecmp($a->getClientOriginalName(), $b->getClientOriginalName()));
+
+        return $archivos;
     }
 
     /**
@@ -1027,6 +1101,9 @@ class SeguimientoMicrobiologicoController extends Controller
     /** El TXT de epidemiología viene con TAB; el de PROA con |; los CSV con ; o ,. */
     private function detectarDelimitador(string $linea): string
     {
+        // Lo que va entre comillas es texto de una celda, no separa columnas.
+        $linea = preg_replace('/"[^"]*"/', '', $linea);
+
         foreach (["\t", '|', ';'] as $d) {
             if (str_contains($linea, $d)) {
                 return $d;
@@ -1367,7 +1444,12 @@ class SeguimientoMicrobiologicoController extends Controller
 
     private function lineasValidas(string $contenido): array
     {
-        return array_values(array_filter(preg_split('/\r?\n/', $contenido), fn($linea) => trim($linea) !== ''));
+        // El «CSV (Macintosh)» de Excel separa las filas solo con \r: partido por
+        // \n, el archivo entero queda como una sola fila. Se mira cuál se repite
+        // más porque una celda puede traer un salto de línea adentro.
+        $salto = preg_match_all('/\r(?!\n)/', $contenido) > substr_count($contenido, "\n") ? '/\r/' : '/\r?\n/';
+
+        return array_values(array_filter(preg_split($salto, $contenido), fn($linea) => trim($linea) !== ''));
     }
 
     private function esEncabezado(array $campos): bool

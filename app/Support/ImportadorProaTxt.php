@@ -25,20 +25,22 @@ class ImportadorProaTxt
     private const VIAS = ['ENDOVENOSA' => 'Venoso', 'INTRAVENOSA' => 'Venoso', 'ORAL' => 'Oral'];
 
     /**
-     * @return array{lineas: int, procesados: int, repetidas: int, unidas: int, omitidas: int,
+     * @param  bool  $esUnoDeVarios  para que cada advertencia diga de qué archivo es
+     * @return array{archivo: string, lineas: int, procesados: int, repetidas: int, unidas: int, omitidas: int,
      *               pacientes: int[], pacientesCreados: int, nuevas: int[],
      *               desde: ?string, hasta: ?string, avisos: string[]}
      */
-    public static function importar(string $contenido, string $archivo): array
+    public static function importar(string $contenido, string $archivo, bool $esUnoDeVarios = false): array
     {
         $leido = ArchivoProaTxt::leer($contenido);
 
-        return DB::transaction(function () use ($leido, $archivo) {
+        return DB::transaction(function () use ($leido, $archivo, $esUnoDeVarios) {
             $maestro = new MaestroPacientes();
             $guardadas = self::yaGuardadas(array_column($leido['dosis'], 'huella'));
             $fechas = array_column($leido['dosis'], 'fecha');
             $lote = null;
             $r = [
+                'archivo'    => $archivo,
                 'lineas'     => $leido['lineas'],
                 'procesados' => 0,
                 'repetidas'  => 0,
@@ -87,10 +89,43 @@ class ImportadorProaTxt
 
             $r['pacientes'] = array_values($r['pacientes']);
             $r['pacientesCreados'] = $maestro->creados();
+            if ($esUnoDeVarios) {
+                $r['avisos'] = array_map(fn ($a) => "{$archivo} · {$a}", $r['avisos']);
+            }
             $r['avisos'] = array_merge($r['avisos'], $maestro->avisos());
 
             return $r;
         }, self::INTENTOS);
+    }
+
+    /**
+     * Lo que dejaron varios archivos, como si fuera uno. Un paciente hospitalizado
+     * viene en el archivo de cada día: él y sus advertencias se cuentan una vez.
+     *
+     * @param  array<int, array<string, mixed>>  $resultados  de importar()
+     * @return array<string, mixed>|null  lo mismo que importar(), con el detalle de cada uno en `archivos`
+     */
+    public static function sumar(array $resultados): ?array
+    {
+        if ($resultados === []) {
+            return null;
+        }
+
+        $total = [];
+        foreach (['lineas', 'procesados', 'repetidas', 'unidas', 'omitidas', 'pacientesCreados'] as $cuenta) {
+            $total[$cuenta] = array_sum(array_column($resultados, $cuenta));
+        }
+        foreach (['pacientes', 'nuevas', 'avisos'] as $lista) {
+            $total[$lista] = array_values(array_unique(array_merge(...array_column($resultados, $lista))));
+        }
+        $fechas = array_filter([...array_column($resultados, 'desde'), ...array_column($resultados, 'hasta')]);
+        $detalle = array_flip(['archivo', 'desde', 'hasta', 'procesados', 'repetidas', 'omitidas']);
+
+        return $total + [
+            'desde'    => $fechas ? min($fechas) : null,
+            'hasta'    => $fechas ? max($fechas) : null,
+            'archivos' => array_map(fn ($r) => array_intersect_key($r, $detalle), $resultados),
+        ];
     }
 
     /**

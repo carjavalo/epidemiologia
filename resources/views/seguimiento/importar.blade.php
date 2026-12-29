@@ -563,16 +563,6 @@
 @section('js')
 <script>
 $(function () {
-    // Nombre del archivo elegido en cada campo
-    $('.custom-file-input').on('change', function () {
-        $(this).next('.custom-file-label').text(this.files.length ? this.files[0].name : 'Seleccionar archivo...');
-    });
-
-    // Un archivo grande tarda: sin esto se vuelve a pulsar y se envía dos veces.
-    $('#imp-enviar').closest('form').on('submit', function () {
-        $('#imp-enviar').prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> Importando...');
-    });
-
     // Datos complementarios: revisar y aplicar también tardan (miles de
     // pacientes). Bloquear el botón evita un segundo envío por impaciencia.
     $.each([['#imp-revisar', 'Revisando el extracto...'],

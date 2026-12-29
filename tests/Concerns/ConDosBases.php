@@ -78,7 +78,8 @@ trait ConDosBases
         return UploadedFile::fake()->createWithContent('laboratorio.txt', implode("\n", $filas));
     }
 
-    protected function importar(?UploadedFile $micro = null, ?UploadedFile $proa = null): TestResponse
+    /** @param  UploadedFile|UploadedFile[]|null  $proa */
+    protected function importar(?UploadedFile $micro = null, UploadedFile|array|null $proa = null): TestResponse
     {
         return $this->from(route('procedimientos.index'))->post(route('seguimiento.importar.procesar'),
             array_filter(['archivo_epidemiologia' => $micro, 'archivo_proa' => $proa]));

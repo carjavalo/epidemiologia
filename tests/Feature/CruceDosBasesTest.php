@@ -481,6 +481,58 @@ class CruceDosBasesTest extends TestCase
         $this->assertEquals($enSuCampo, $this->foto());
     }
 
+    /** El listado que el laboratorio exporta en .csv: las mismas columnas, sin la fila de títulos. */
+    public function test_microbiologia_sin_titulos_da_lo_mismo_que_con_titulos(): void
+    {
+        $titulos = ['Información del paciente', 'ID del paciente', 'Fecha de nacimiento', 'Sexo', 'Código del paciente',
+            'Tipo y zona', 'N° de acceso', 'ID del cliente de la muestra', 'Servicio', 'Fecha', 'Organismo', 'Cultivo',
+            'Fármacos sensibles', 'Fármacos intermedios', 'Fármacos resistentes', 'Abreviaturas de los marcadores de resistencia'];
+        $filas = [
+            ['LEÓN PRUEBA ANA (1000001 - 01/02/1980)', '1000001', '01/02/1980', 'Femenino', '555001', 'Orina; sonda', '700001-01',
+                'HOSPITAL DE PRUEBA', 'SALA PRUEBA A', '30/11/2026', 'Escherichia coli', '1', 'AK, CAZ, MEM', 'CIP', 'AMP, SXT', 'BLEE'],
+            ['LEÓN PRUEBA ANA (1000001 - 01/02/1980)', '1000001', '01/02/1980', 'Femenino', '555001', 'Orina; sonda', '700001-01',
+                'HOSPITAL DE PRUEBA', 'SALA PRUEBA A', '30/11/2026', 'Klebsiella pneumoniae', '2', 'AK', '', 'CAZ, MEM', 'KPC, BLEE'],
+            ['ÑAÑEZ ENSAYO LUIS (1000002)', '1000002', '', '', '555002', '', '700002-01',
+                'HOSPITAL DE PRUEBA', 'SALA PRUEBA B', '05/12/2026', '', '', '', '', '', ''],
+        ];
+        $archivo = function (array $filas, string $separador, string $salto, string $codificacion): UploadedFile {
+            $celda = fn ($v) => $separador === "\t" ? $v : '"' . $v . '"';
+            $texto = implode($salto, array_map(fn ($f) => implode($separador, array_map($celda, $f)), $filas)) . $salto;
+
+            return UploadedFile::fake()->createWithContent('laboratorios de prueba .csv', mb_convert_encoding($texto, $codificacion, 'UTF-8'));
+        };
+
+        $this->importar($archivo([$titulos, ...$filas], "\t", "\r\n", 'UTF-8'))->assertSessionHasNoErrors();
+        $conTitulos = $this->foto();
+
+        $una = EpidemiologiaRegistro::where('microorganismo', 'Escherichia coli')->sole();
+        $this->assertSame(['LEÓN PRUEBA ANA', '1000001', '555001', '700001-01', 'SALA PRUEBA A', '2026-11-30', '1', 'AK, CAZ, MEM', 'CIP', 'AMP, SXT', 'BLEE'],
+            [$una->nombre, $una->identificador_unico, $una->codigo_lis, $una->n_reporte, $una->ubicacion_cruda, $una->fecha_toma_muestra->format('Y-m-d'),
+                (string) $una->cultivo_num, $una->sensibles, $una->intermedios, $una->resistentes, $una->marcadores_resistencia]);
+
+        foreach ([[',', "\r"], [',', "\r\n"], [',', "\n"], [';', "\r"], [';', "\r\n"], ["\t", "\r"]] as [$separador, $salto]) {
+            foreach (['UTF-8', 'Windows-1252'] as $codificacion) {
+                $caso = json_encode([$separador, $salto, $codificacion]);
+                $this->vaciarTodo();
+                $this->importar($archivo($filas, $separador, $salto, $codificacion))->assertSessionHasNoErrors();
+
+                $r = session('resultado_epidemiologia');
+                $this->assertSame([3, 3, 2, 0], [$r['procesados'], $r['seguimientosCreados'], $r['pacientesCreados'], $r['omitidos']], $caso);
+                $this->assertEquals($conTitulos, $this->foto(), $caso);
+            }
+        }
+
+        // Subirlo otra vez no duplica nada.
+        $this->importar($archivo($filas, ',', "\r", 'Windows-1252'));
+        $this->assertEquals($conTitulos, $this->foto());
+
+        // Un salto de línea dentro de una celda no parte la fila.
+        $filas[0][14] = "AMP,\nSXT";
+        $this->importar($archivo($filas, ',', "\r", 'UTF-8'));
+        $this->assertSame([3, "AMP,\nSXT"], [EpidemiologiaRegistro::count(),
+            EpidemiologiaRegistro::where('microorganismo', 'Escherichia coli')->sole()->resistentes]);
+    }
+
     public function test_un_archivo_que_no_es_ninguno_de_los_dos_no_guarda_nada(): void
     {
         $otro = fn (string $texto) => UploadedFile::fake()->createWithContent('otro.txt', $texto);
@@ -492,11 +544,176 @@ class CruceDosBasesTest extends TestCase
         $this->importar($otro(''))->assertSessionHasErrors('archivo_epidemiologia');
         // Con «AM/PM» no se sabe si es 8 de marzo o 3 de agosto: no se adivina.
         $this->importar(proa: $this->proa(['fecha' => '8/3/2025 12:02:56 AM']))->assertSessionHasErrors('archivo_proa');
-        $this->importar($this->proa(), $this->proa(['doc' => '1000002']))->assertSessionHasErrors('archivo_proa');
+        $this->importar($this->micro(), $this->micro())->assertSessionHasErrors('archivo_proa');
         $this->importar(proa: UploadedFile::fake()->create('servinte.xlsx', 5))->assertSessionHasErrors('archivo_proa');
         $this->importar()->assertSessionHasErrors('archivo_epidemiologia');
 
         $this->assertSame([0, 0, 0], [Paciente::count(), Procedimiento::count(), EpidemiologiaRegistro::count()]);
+    }
+
+    /** El TXT de un día: la paciente hospitalizada, que viene en todos, y otro distinto cada vez. */
+    private function deUnDia(int $dia, array $extra = []): UploadedFile
+    {
+        $fecha = \Carbon\Carbon::parse('2025-08-01')->addDays($dia);
+        $ordenes = [
+            ['nombre' => 'ÁNGELA', 'ap1' => 'NUÑO', 'fecha' => $fecha->format('Y-m-d') . ' 08:00:00', 'eps' => "EPS DEL DÍA {$dia}"],
+            ['doc' => (string) (2000000 + $dia), 'historia' => (string) (9100000 + $dia), 'fecha' => $fecha->format('Y-m-d') . ' 09:00:00'],
+            ...$extra,
+        ];
+
+        return UploadedFile::fake()->createWithContent('antibiotico-' . $fecha->copy()->addDay()->format('Ymd') . '.030501.txt',
+            mb_convert_encoding(implode("\r\n", array_map(fn ($o) => $this->orden($o), $ordenes)) . "\r\n", 'Windows-1252', 'UTF-8'));
+    }
+
+    /**
+     * Como los manda el navegador cuando son varios: pegados, en trozos.
+     *
+     * @param  UploadedFile[]  $archivos
+     */
+    private function unidos(array $archivos, int $trozo = 1000): array
+    {
+        $texto = implode('', array_map(fn ($a) => $a->get(), $archivos));
+
+        return [
+            'proa_unidos' => array_map(fn ($t) => UploadedFile::fake()->createWithContent('proa.txt', $t), str_split($texto, $trozo)),
+            'proa_lista'  => json_encode(array_map(fn ($a) => ['nombre' => $a->getClientOriginalName(), 'tamano' => strlen($a->get())], $archivos)),
+        ];
+    }
+
+    private function enviar(array $datos): \Illuminate\Testing\TestResponse
+    {
+        return $this->from(route('procedimientos.index'))->post(route('seguimiento.importar.procesar'), $datos);
+    }
+
+    public function test_varios_txt_de_proa_de_una_vez_dan_lo_mismo_que_uno_por_uno(): void
+    {
+        // Más de los 20 archivos que PHP recibe por envío, y elegidos en desorden.
+        $dias = range(0, 33);
+        $this->importar($this->micro());
+        foreach ($dias as $dia) {
+            $this->importar(proa: $this->deUnDia($dia))->assertSessionHasNoErrors();
+        }
+        $unoPorUno = $this->foto();
+        $this->assertSame([35, 68], [Paciente::count(), Procedimiento::count()]);
+        $this->assertSame('EPS DEL DÍA 33', Paciente::firstWhere('identificador_unico', '1000001')->asegurador);
+        $this->assertSame('2025-08-01', EpidemiologiaRegistro::sole()->fecha_ingreso_hosp->format('Y-m-d'));
+
+        $archivos = array_map(fn ($d) => $this->deUnDia($d), [...array_reverse(array_slice($dias, 10)), ...array_slice($dias, 0, 10)]);
+        foreach ([$this->unidos($archivos), $this->unidos($archivos, 10_000_000)] as $envio) {
+            $this->vaciarTodo();
+            $this->enviar(['archivo_epidemiologia' => $this->micro()] + $envio)->assertSessionHasNoErrors()->assertSessionHas('success', 'Importación terminada.');
+
+            $this->assertEquals($unoPorUno, $this->foto());
+            $r = session('resultado_proa');
+            $this->assertSame([68, 0, 35, 34, 0, '2025-08-01', '2025-09-03'], [$r['procesados'], $r['repetidas'],
+                $r['pacientes'], $r['pacientesCreados'], $r['omitidas'], $r['desde'], $r['hasta']]);
+            $this->assertSame(['antibiotico-20250802.030501.txt', 'antibiotico-20250904.030501.txt', 34],
+                [$r['archivos'][0]['archivo'], $r['archivos'][33]['archivo'], count($r['archivos'])]);
+        }
+
+        // Repetir unos días y agregar otro solo guarda lo nuevo.
+        $this->enviar($this->unidos([$this->deUnDia(34), $this->deUnDia(33), $this->deUnDia(32)]));
+        $this->assertSame([2, 4, 1], [session('resultado_proa')['procesados'], session('resultado_proa')['repetidas'], session('resultado_proa')['pacientesCreados']]);
+
+        // Sin unir también entran, mientras quepan en el envío.
+        $this->vaciarTodo();
+        $this->importar($this->micro(), array_map(fn ($d) => $this->deUnDia($d), range(0, 17)))->assertSessionHasNoErrors();
+        $this->assertSame(36, Procedimiento::count());
+        $this->get(route('procedimientos.index'))->assertSee('18 archivos,')->assertSee('antibiotico-20250819.030501.txt');
+    }
+
+    public function test_si_faltan_archivos_de_proa_en_el_envio_no_se_guarda_nada(): void
+    {
+        $envio = $this->unidos(array_map(fn ($d) => $this->deUnDia($d), range(0, 3)), 300);
+        $incompletos = 'Los archivos de PROA llegaron incompletos. Vuelve a subirlos.';
+
+        $cortado = ['proa_unidos' => array_slice($envio['proa_unidos'], 0, -1)] + $envio;
+        $this->enviar($cortado)->assertSessionHasErrors(['archivo_proa' => $incompletos]);
+        foreach (['no es json', '{}', '[1]', '[{"nombre":"a.txt"}]', '[{"nombre":["a"],"tamano":5}]', '[{"nombre":"a.txt","tamano":-1}]'] as $lista) {
+            $this->enviar(['proa_lista' => $lista] + $envio)->assertSessionHasErrors(['archivo_proa' => $incompletos]);
+        }
+        $this->enviar(['proa_lista' => $envio['proa_lista']])->assertSessionHasErrors(['archivo_proa' => $incompletos]);
+
+        // Sin unir y justo en el tope de PHP: pudo descartar otros sin avisar.
+        $tope = (int) ini_get('max_file_uploads');
+        $this->importar(proa: array_map(fn ($d) => $this->deUnDia($d), range(1, $tope)))->assertSessionHasErrors('archivo_proa');
+        $this->importar($this->micro(), array_map(fn ($d) => $this->deUnDia($d), range(1, $tope - 1)))->assertSessionHasErrors('archivo_proa');
+
+        $this->assertSame([0, 0, 0], [Paciente::count(), Procedimiento::count(), EpidemiologiaRegistro::count()]);
+    }
+
+    public function test_un_archivo_malo_entre_varios_de_proa_se_dice_por_su_nombre(): void
+    {
+        $malo = fn (string $nombre) => UploadedFile::fake()->createWithContent($nombre, 'a|b|c');
+
+        $this->enviar($this->unidos([$this->deUnDia(0), $malo('otra cosa.txt'), $this->deUnDia(1)]))->assertSessionHasErrors('archivo_proa');
+        $error = session('errors')->get('archivo_proa');
+        $this->assertCount(1, $error);
+        $this->assertStringStartsWith('«otra cosa.txt»: Ese archivo no es ninguno de los dos.', $error[0]);
+
+        $this->enviar($this->unidos([$this->deUnDia(0), UploadedFile::fake()->createWithContent('vacio.txt', '')]));
+        $this->assertStringContainsString('«vacio.txt»: ', session('errors')->first('archivo_proa'));
+        $this->enviar($this->unidos([$this->deUnDia(0), UploadedFile::fake()->createWithContent('servinte.xlsx', 'x')]))
+            ->assertSessionHasErrors(['archivo_proa' => '«servinte.xlsx»: El archivo debe ser .txt']);
+        $this->enviar($this->unidos(array_map(fn ($i) => $malo("malo {$i}.txt"), range(1, 9))));
+        $this->assertSame([6, 'Y otros 4 archivos con problemas.'], [count(session('errors')->get('archivo_proa')), session('errors')->get('archivo_proa')[5]]);
+        $this->assertSame([0, 0], [Paciente::count(), Procedimiento::count()]);
+
+        // Cada uno se reconoce por lo que trae, esté en el campo que esté.
+        $this->enviar(['archivo_epidemiologia' => $this->deUnDia(0)] + $this->unidos([$this->deUnDia(1), $this->micro(), $this->deUnDia(2)]))->assertSessionHasNoErrors();
+        $this->assertSame([6, 1], [Procedimiento::count(), EpidemiologiaRegistro::count()]);
+        $this->assertStringContainsString('«laboratorio.txt»: El archivo del campo PROA era de microbiología', session('success'));
+    }
+
+    public function test_si_un_archivo_de_proa_no_se_puede_guardar_los_otros_no_se_pierden(): void
+    {
+        $sinSala = ['doc' => '3000001', 'sala' => '', 'historia' => '9300001'];
+        Procedimiento::creating(function ($p) {
+            if ($p->Num_Ident === '2000001') {
+                $e = new \PDOException('Deadlock found');
+                $e->errorInfo = ['40001', 1213, 'Deadlock found'];
+                throw new QueryException('mysql', 'insert', [], $e);
+            }
+        });
+
+        $this->enviar($this->unidos([$this->deUnDia(0, [$sinSala]), $this->deUnDia(1), $this->deUnDia(2, [$sinSala + ['fecha' => '2025-08-03 10:00:00']])]))
+            ->assertSessionHas('error', fn ($e) => str_contains($e, 'El archivo de PROA «antibiotico-20250803.030501.txt» no se pudo importar'));
+
+        $this->assertSame(['2025-08-01', '2025-08-03'], Procedimiento::orderBy('Fec_Sumistro')->distinct()->pluck('Fec_Sumistro')->map(fn ($f) => substr((string) $f, 0, 10))->all());
+        $this->assertSame(0, Paciente::where('identificador_unico', '2000001')->count());
+        $this->assertCount(2, session('resultado_proa')['archivos']);
+
+        // Cada advertencia dice de qué archivo es.
+        $avisos = implode("\n", session('avisos_importacion'));
+        $this->assertStringContainsString('PROA · antibiotico-20250802.030501.txt · Línea 3 (ID 3000001)', $avisos);
+        $this->assertStringContainsString('PROA · antibiotico-20250804.030501.txt · Línea 3 (ID 3000001)', $avisos);
+    }
+
+    public function test_el_cruce_se_repite_si_choca_y_si_no_se_pudo_pide_todos_los_archivos(): void
+    {
+        $choques = 0;
+        EpidemiologiaRegistro::updating(function () use (&$choques) {
+            if ($choques-- > 0) {
+                $e = new \PDOException('Deadlock found when trying to get lock');
+                $e->errorInfo = ['40001', 1213, 'Deadlock found'];
+                throw new QueryException('mysql', 'update', [], $e);
+            }
+        });
+        $envio = fn () => ['archivo_epidemiologia' => $this->micro()] + $this->unidos([$this->deUnDia(0), $this->deUnDia(1)]);
+
+        $choques = 2;
+        $this->enviar($envio())->assertSessionHas('success', 'Importación terminada.');
+        $this->assertSame('2025-08-01', EpidemiologiaRegistro::sole()->fecha_ingreso_hosp->format('Y-m-d'));
+
+        $this->vaciarTodo();
+        $choques = 99;
+        $this->enviar($envio())->assertSessionHas('error', fn ($e) => str_contains($e, 'Vuelve a subir los mismos archivos, todos,'));
+        $this->assertNull(EpidemiologiaRegistro::sole()->fecha_ingreso_hosp);
+
+        $choques = 0;
+        $this->enviar($envio())->assertSessionHas('success', 'Importación terminada.');
+        $this->assertSame('2025-08-01', EpidemiologiaRegistro::sole()->fecha_ingreso_hosp->format('Y-m-d'));
+        $this->assertSame(4, Procedimiento::count());
     }
 
     /** Abrirlo y guardarlo en Excel o el Bloc de notas le cambia la forma, no las órdenes. */
