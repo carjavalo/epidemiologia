@@ -122,6 +122,8 @@ Route::middleware('auth')->group(function () {
         Route::resource('servicios', App\Http\Controllers\ServicioController::class);
 
         // Grupos de clasificación de servicios (color de las tarjetas en Registros)
+        Route::put('servicio-grupos/{grupo}/servicios', [App\Http\Controllers\ServicioGrupoController::class, 'servicios'])
+            ->name('servicio-grupos.servicios');
         Route::resource('servicio-grupos', App\Http\Controllers\ServicioGrupoController::class)
             ->only(['store', 'update', 'destroy'])
             ->parameters(['servicio-grupos' => 'grupo']);

@@ -4,7 +4,7 @@
         <div class="d-flex justify-content-between align-items-baseline flex-wrap" style="gap:8px;">
             <div>
                 <h3 class="srv-grupos-tit">Grupos de servicios</h3>
-                <p class="srv-grupos-sub">El color de cada grupo pinta las tarjetas de sus servicios en Registros. Asigna el grupo al editar cada servicio. El nombre es opcional: sin nombre, el grupo es solo un color y se muestran sus servicios.</p>
+                <p class="srv-grupos-sub">El color de cada grupo pinta las tarjetas de sus servicios en Registros. Con «Agregar servicios» eliges cuáles lo forman. El nombre es opcional: sin nombre, el grupo es solo un color y se muestran sus servicios.</p>
             </div>
         </div>
 
@@ -14,11 +14,15 @@
                     @csrf @method('PUT')
                     <input type="color" name="color" value="{{ $g->color }}" class="srv-color" aria-label="Color de {{ $g->etiqueta() }}">
                     <input type="text" name="nombre" value="{{ $g->nombre }}" maxlength="80" class="form-control form-control-sm" placeholder="Sin nombre" aria-label="Nombre del grupo (opcional)">
-                    <a href="{{ route('servicios.index', ['grupo' => $g->id]) }}" class="r-chip r-chip--neut srv-grupo-n" style="text-decoration:none;"
-                       title="Ver los servicios de este grupo">{{ $g->servicios_count }} {{ $g->servicios_count === 1 ? 'servicio' : 'servicios' }}</a>
                     <button type="submit" class="btn btn-sm btn-outline-primary" title="Guardar nombre y color"><i class="fas fa-save"></i></button>
                     <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar grupo"
                             form="borrar-grupo-{{ $g->id }}"><i class="fas fa-trash"></i></button>
+                    <div class="srv-grupo-pie">
+                        <button type="button" class="btn btn-sm btn-outline-primary js-grupo-servicios" data-grupo="{{ $g->id }}"
+                                aria-label="Agregar servicios a {{ $g->etiqueta() }}"><i class="fas fa-plus mr-1"></i> Agregar servicios</button>
+                        <a href="{{ route('servicios.index', ['grupo' => $g->id]) }}" class="r-chip r-chip--neut srv-grupo-n" style="text-decoration:none;"
+                           title="Ver los servicios de este grupo">{{ $g->servicios_count }} {{ $g->servicios_count === 1 ? 'servicio' : 'servicios' }}</a>
+                    </div>
                     @if($g->nombre === null)
                         <small class="srv-grupo-svs">{{ $g->etiqueta(null) }}</small>
                     @endif

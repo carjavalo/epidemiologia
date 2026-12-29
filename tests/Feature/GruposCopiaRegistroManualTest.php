@@ -223,10 +223,48 @@ class GruposCopiaRegistroManualTest extends TestCase
         $this->assertNull($servicio->fresh()->grupo_id);
     }
 
+    public function test_desde_el_grupo_se_agregan_y_quitan_varios_servicios(): void
+    {
+        $this->entrar(admin: true);
+        $this->post(route('servicio-grupos.store'), ['nombre' => 'Grupo de prueba', 'color' => '#123456'])
+            ->assertSessionHas('abrir_grupo', ServicioGrupo::firstWhere('nombre', 'Grupo de prueba')->id);
+        $grupo = ServicioGrupo::firstWhere('nombre', 'Grupo de prueba');
+        $uci = ServicioGrupo::firstWhere('nombre', 'UCI ADULTO');
+        $a = Servicio::create(['nombre' => 'Sala de prueba A']);
+        $b = Servicio::create(['nombre' => 'Sala de prueba B']);
+        $deUci = Servicio::firstWhere('nombre', 'UCI 2');
+        $suyos = fn (ServicioGrupo $g) => $g->servicios()->pluck('nombre')->all();
+        $guardar = fn (array $datos) => $this->put(route('servicio-grupos.servicios', $grupo), $datos)
+            ->assertRedirect(route('servicios.index', ['vista' => 'grupos']));
+
+        // Uno que estaba en otro grupo se cambia a este.
+        $guardar(['agregar' => [$a->id, $b->id, $deUci->id]])->assertSessionHas('success', 'Grupo «Grupo de prueba»: 3 servicio(s) agregado(s).');
+        $this->assertSame(['Sala de prueba A', 'Sala de prueba B', 'UCI 2'], $suyos($grupo));
+        $this->assertNotContains('UCI 2', $suyos($uci));
+
+        // Solo se quita lo que sigue en el grupo: B ya lo movió otra persona.
+        $b->update(['grupo_id' => $uci->id]);
+        $guardar(['quitar' => [$a->id, $b->id], 'agregar' => [$deUci->id, 999999]])->assertSessionHas('success', 'Grupo «Grupo de prueba»: 1 servicio(s) quitado(s).');
+        $this->assertSame(['UCI 2'], $suyos($grupo));
+        $this->assertNull($a->fresh()->grupo_id);
+        $this->assertSame($uci->id, $b->fresh()->grupo_id);
+
+        $guardar([])->assertSessionHas('success', 'Grupo «Grupo de prueba»: no hubo cambios.');
+        $this->put(route('servicio-grupos.servicios', $grupo), ['agregar' => ['x']])->assertSessionHasErrors('agregar.0');
+
+        // Con el nombre o el color sin guardar, el botón los guarda y vuelve a abrir la lista.
+        $this->put(route('servicio-grupos.update', $grupo), ['nombre' => 'Otro nombre', 'color' => '#654321', 'abrir_servicios' => '1'])
+            ->assertSessionHas('abrir_grupo', $grupo->id);
+        $this->assertSame(['Otro nombre', '#654321'], [$grupo->fresh()->nombre, $grupo->fresh()->color]);
+        $this->put(route('servicio-grupos.update', $grupo), ['nombre' => 'Otro nombre', 'color' => '#654321'])->assertSessionMissing('abrir_grupo');
+    }
+
     public function test_un_usuario_basico_no_administra_grupos(): void
     {
         $this->entrar();
         $this->post(route('servicio-grupos.store'), ['nombre' => 'X', 'color' => '#000000'])->assertForbidden();
+        $this->put(route('servicio-grupos.servicios', ServicioGrupo::first()), ['quitar' => Servicio::pluck('id')->all()])->assertForbidden();
+        $this->assertSame(9, ServicioGrupo::firstWhere('nombre', 'UCI ADULTO')->servicios()->count());
     }
 
     // ── Copiar la captura al mes siguiente ──────────────────────────────

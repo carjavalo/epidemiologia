@@ -52,6 +52,13 @@ class ServicioController extends Controller
             'servicios'       => $servicios,
             'grupos'          => $grupos,
             'catalogo'        => $catalogo,
+            // Para la ventana «Agregar servicios» de cada grupo.
+            'gruposJson'      => $grupos->map(fn (ServicioGrupo $g) => [
+                'id'        => $g->id,
+                'etiqueta'  => $g->etiqueta(),
+                'color'     => $g->color,
+                'servicios' => $g->servicios->pluck('id'),
+            ])->values(),
             'textosDe'        => $textos->whereNotNull('servicio')->sortBy('texto')->groupBy('servicio'),
             // Para la ventana «Vincular texto», con la sugerencia de los que faltan.
             'textosJson'      => $textos->map(fn ($t) => $t + [

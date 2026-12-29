@@ -33,10 +33,15 @@
     .srv-mv-tit { font-size:.86rem; font-weight:700; margin:0 0 7px; }
     .srv-mv-lista { border:1px solid var(--r-borde); border-radius:10px; max-height:300px; overflow-y:auto; }
     .srv-mv-lista:empty { display:none; }
+    .srv-mv-lista--alta { max-height:min(52vh,460px); }
+    .srv-mv-lista--alta .srv-mv-n { flex:0 1 auto; max-width:46%; text-align:right; }
+    .srv-mv-sec { position:sticky; top:0; z-index:1; margin:0; padding:7px 13px; font-size:.78rem; font-weight:700; color:var(--r-muted); background:#f6f7fc; border-bottom:1px solid var(--r-borde-2); }
+    .srv-mv-sec small { font-weight:400; }
     .srv-mv-fila { display:flex; align-items:center; gap:11px; margin:0; padding:8px 13px; font-weight:400; cursor:pointer; border-bottom:1px solid var(--r-borde-2); }
     .srv-mv-fila:last-child { border-bottom:0; }
     .srv-mv-fila:hover { background:#f6f7fc; }
     .srv-mv-fila input { flex:0 0 auto; width:16px; height:16px; }
+    .srv-mv-cuerpo, .srv-mv-n { font-weight:400; } /* AdminLTE pone en negrita todo <label> */
     .srv-mv-cuerpo { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
     .srv-mv-sin { color:var(--r-pend-fg); }
     .srv-mv-n { flex:0 0 auto; font-size:.78rem; color:var(--r-muted); font-variant-numeric:tabular-nums; }
@@ -44,10 +49,11 @@
     .srv-grupos { border-radius:14px; }
     .srv-grupos-tit { font-size:1.05rem; font-weight:700; margin:0; }
     .srv-grupos-sub { color:#6b7280; font-size:.85rem; margin:2px 0 12px; }
-    .srv-grupos-lista { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr)); gap:8px 16px; }
+    .srv-grupos-lista { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr)); gap:18px 24px; }
     .srv-grupo { display:flex; flex-wrap:wrap; align-items:center; align-content:flex-start; gap:8px; margin:0; }
     .srv-grupo .form-control { flex:1 1 0; min-width:0; }
-    .srv-grupo-svs { flex:1 0 100%; color:#6b7280; line-height:1.35; margin-top:-2px; }
+    .srv-grupo-pie { flex:1 0 100%; display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-left:42px; }
+    .srv-grupo-svs { flex:1 0 100%; padding-left:42px; color:#6b7280; line-height:1.35; margin-top:-2px; }
     .srv-punto { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:-2px; border:1px solid rgba(0,0,0,.15); }
     .srv-grupo-n { white-space:nowrap; }
     .srv-grupo--nuevo { grid-column:1 / -1; max-width:560px; padding-top:8px; border-top:1px dashed #e5e7eb; }

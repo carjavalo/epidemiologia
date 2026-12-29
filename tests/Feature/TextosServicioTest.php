@@ -251,7 +251,9 @@ class TextosServicioTest extends TestCase
 
         $this->get(route('servicios.index', ['vista' => 'textos', 'estado' => 'sin']))->assertOk()
             ->assertSee('C. EXT ANESTESIOLOGIA')->assertSee('¿Es Consulta Externa Anestesiología?');
-        $this->get(route('servicios.index', ['vista' => 'grupos']))->assertOk()->assertSee('Agregar grupo');
+        $this->get(route('servicios.index', ['vista' => 'grupos']))->assertOk()->assertSee('Agregar grupo')
+            ->assertSee('Agregar servicios a UCI ADULTO')->assertSee('id="modalGrupo"', false);
+        $this->get(route('servicios.index'))->assertOk()->assertDontSee('id="modalGrupo"', false);
         $this->get(route('servicios.index', ['q' => 'anestesi']))->assertOk()->assertSee('Vincular texto');
 
         $this->get(route('equivalencias.index', ['catalogo' => 'servicio', 'q' => 'x']))

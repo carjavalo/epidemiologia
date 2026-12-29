@@ -125,6 +125,107 @@ $(function () {
     const pedido = new URLSearchParams(location.search).get('abrir');
     if (pedido && SERVICIOS[pedido]) { abrir(pedido); }
 
+    // ── Ventana «Agregar servicios» de un grupo ────────────────────────
+    const $modalGrupo = $('#modalGrupo');
+    if ($modalGrupo.length) {
+        const GRUPOS = @json($gruposJson);
+        const grupoDe = new Map(GRUPOS.flatMap(g => g.servicios.map(s => [String(s), g])));
+        const porNombre = Object.keys(SERVICIOS).sort((a, b) => SERVICIOS[a].localeCompare(SERVICIOS[b]));
+        const formGrupo = document.getElementById('form-grupo-servicios');
+        const buscar = document.getElementById('mg-buscar');
+        let grupo = null;
+        let elegidos = new Set();
+
+        const agregar = () => [...elegidos].filter(s => grupoDe.get(s) !== grupo);
+        const quitar = () => porNombre.filter(s => grupoDe.get(s) === grupo && !elegidos.has(s));
+
+        const filaServicio = s => {
+            const l = crear('label', 'srv-mv-fila');
+            const c = crear('input');
+            const otro = grupoDe.get(s);
+            c.type = 'checkbox';
+            c.checked = elegidos.has(s);
+            c.addEventListener('change', () => { if (c.checked) { elegidos.add(s); } else { elegidos.delete(s); } resumirGrupo(); });
+            l.append(c, crear('span', 'srv-mv-cuerpo', SERVICIOS[s]));
+            if (otro && otro !== grupo) {
+                const hoy = crear('span', 'srv-mv-n', ' ' + otro.etiqueta);
+                const punto = crear('span', 'srv-punto');
+                punto.style.background = otro.color;
+                hoy.prepend(punto);
+                l.append(hoy);
+            }
+            return l;
+        };
+
+        // El orden no cambia al marcar: la fila no se mueve bajo el cursor.
+        const pintarServicios = () => {
+            const q = limpio(buscar.value);
+            const hay = porNombre.filter(s => limpio(SERVICIOS[s]).includes(q));
+            const secciones = [
+                ['En este grupo', '', s => grupoDe.get(s) === grupo],
+                ['Sin grupo', '', s => !grupoDe.has(s)],
+                ['En otro grupo', ' · al marcarlos se cambian a este', s => grupoDe.has(s) && grupoDe.get(s) !== grupo],
+            ];
+            document.getElementById('mg-lista').replaceChildren(...secciones.flatMap(([titulo, nota, es]) => {
+                const suyos = hay.filter(es);
+                if (!suyos.length) { return []; }
+                const h = crear('h6', 'srv-mv-sec', titulo + ' (' + suyos.length + ')');
+                h.append(crear('small', '', nota));
+                return [h, ...suyos.map(filaServicio)];
+            }));
+            document.getElementById('mg-nota').textContent = hay.length ? '' : 'Ningún servicio del catálogo se llama así. Se crea con «Nuevo servicio».';
+        };
+
+        const resumirGrupo = () => {
+            const mas = agregar(), menos = quitar();
+            document.getElementById('mg-guardar').disabled = !mas.length && !menos.length;
+            document.getElementById('mg-resumen').textContent = [
+                mas.length ? (mas.length === 1 ? 'Se agrega 1' : 'Se agregan ' + mas.length) : '',
+                menos.length ? (menos.length === 1 ? 'Sale 1 y queda sin grupo' : 'Salen ' + menos.length + ' y quedan sin grupo') : '',
+            ].filter(Boolean).join(' · ');
+        };
+
+        const abrirGrupo = id => {
+            grupo = GRUPOS.find(g => g.id === Number(id));
+            if (!grupo) { return; }
+            elegidos = new Set(grupo.servicios.map(String));
+            formGrupo.action = formGrupo.dataset.url.replace('/0/', '/' + grupo.id + '/');
+            document.getElementById('mg-grupo').textContent = '«' + grupo.etiqueta + '»';
+            document.getElementById('mg-color').style.background = grupo.color;
+            buscar.value = '';
+            pintarServicios(); resumirGrupo();
+            $modalGrupo.modal('show');
+        };
+
+        $(document).on('click', '.js-grupo-servicios', function () {
+            // Guardar la ventana recarga la página: si cambiaron el nombre o el color
+            // del grupo, primero se guardan y la ventana se abre al volver.
+            const f = this.form;
+            if ([f.nombre, f.color].some(c => c.value.toLowerCase() !== c.defaultValue.toLowerCase())) {
+                const h = crear('input');
+                h.type = 'hidden'; h.name = 'abrir_servicios'; h.value = '1';
+                f.append(h);
+                f.submit();
+                return;
+            }
+            abrirGrupo(this.dataset.grupo);
+        });
+        $modalGrupo.on('shown.bs.modal', () => buscar.focus());
+        buscar.addEventListener('input', pintarServicios);
+        buscar.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); } });
+        formGrupo.addEventListener('submit', () => {
+            document.getElementById('mg-guardar').disabled = true;
+            document.getElementById('mg-campos').replaceChildren(...[['agregar[]', agregar()], ['quitar[]', quitar()]].flatMap(([campo, ids]) =>
+                ids.map(id => {
+                    const h = crear('input');
+                    h.type = 'hidden'; h.name = campo; h.value = id;
+                    return h;
+                })));
+        });
+
+        abrirGrupo(@json(session('abrir_grupo')));
+    }
+
     // ── Pestaña «Textos que llegan» ────────────────────────────────────
     const $selects = $('.js-servicio');
     if ($selects.length) {

@@ -66,6 +66,7 @@
     @includeWhen($vista === 'grupos', 'servicios.partials.grupos')
 
     @include('servicios.partials.vincular')
+    @includeWhen($vista === 'grupos', 'servicios.partials.grupo-servicios')
 
     {{-- Quitar un vínculo: lo usan la ventana y la pestaña de textos --}}
     <form method="POST" id="form-quitar-texto" class="d-none">@csrf @method('DELETE')</form>
