@@ -80,280 +80,199 @@
         ];
     @endphp
 
-    {{-- Contenedor que se intercambia por AJAX en búsquedas/filtros/navegación
-         (sin recargar). Incluye el botón volver, el buscador y los resultados. --}}
-    <div id="registros-resultados">
-
     @php
-        $meses = [1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril', 5 => 'Mayo', 6 => 'Junio',
-                  7 => 'Julio', 8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'];
-
-        // ── Datos de la barra de contexto ───────────────────────────────────
-        // El nombre del servicio abierto no se imprimía en ninguna parte: la
-        // única pista de dónde estabas era el texto del botón "Volver".
-        $ctxServicio  = $servicioSeleccionado ?? $servicioNoExiste;
-        $ctxPacientes = $pacientesPaginados?->total() ?? 0;
-        $ctxProa      = $servicioSeleccionado ? ($serviciosPaginados->first()?->con_proa ?? 0) : 0;
-        $ctxServicios = $serviciosPaginados->total();
-
-        // ── Fichas de filtro activo ─────────────────────────────────────────
-        // Cada una lleva su propio enlace para quitarse sin tocar las demás.
-        $paramsBase = array_filter([
-            'servicio' => $servicioSeleccionado,
-            'search'   => $search,
-            'anio'     => $anio,
-            'mes'      => $mes,
-            'tipo'     => ($tipo ?? 'todos') !== 'todos' ? $tipo : null,
-        ]);
-        $sinFiltro = fn (array $claves) => route('registros.index', array_diff_key($paramsBase, array_flip($claves)));
-
-        $filtrosActivos = [];
-        if ($search) {
-            $filtrosActivos[] = ['texto' => 'Búsqueda: ' . $search, 'url' => $sinFiltro(['search'])];
-        }
-        if ($anio || $mes) {
-            $txtFecha = trim(($mes ? ($meses[(int) $mes] ?? '') . ' ' : '') . ($anio ?: ''));
-            $filtrosActivos[] = ['texto' => $txtFecha !== '' ? $txtFecha : 'Fecha', 'url' => $sinFiltro(['anio', 'mes'])];
-        }
-        if (($tipo ?? 'todos') !== 'todos') {
-            $etiquetasTipo = ['proa' => 'Solo con PROA', 'epidemiologia' => 'Solo epidemiología'];
-            $filtrosActivos[] = ['texto' => $etiquetasTipo[$tipo] ?? $tipo, 'url' => $sinFiltro(['tipo'])];
-        }
+        $f = $tablero->filtros;
+        $lugar = $tablero->lugarElegido();
+        // Paciente abierto: el servicio de la ficha puede no ser el elegido (búsqueda en todo el hospital).
+        $servicioSeleccionado = $abierto['servicio'] ?? $f['servicio'];
+        $grupoRuta = $abierto ? $abierto['grupo'] : ($tablero->grupos[$tablero->grupoElegido()] ?? null);
+        $encabezado = $abierto ? null : $tablero->encabezado();
     @endphp
 
-    {{-- Barra de contexto: dice en qué servicio estás y, al desplegar un
-         paciente, también en cuál. Se ancla arriba con position:sticky. --}}
+    {{-- El buscador queda fuera de lo que se vuelve a pintar, para no perder lo
+         que se está escribiendo. --}}
+    <form method="GET" action="{{ route('registros.index') }}" id="registros-buscador" class="rb-caja" role="search">
+        <i class="fas fa-search" aria-hidden="true"></i>
+        <label class="sr-only" for="registros-texto">Buscar pacientes o servicios</label>
+        <input type="text" name="search" id="registros-texto" value="{{ $f['search'] }}" autocomplete="off" spellcheck="false" maxlength="120"
+               placeholder="Buscar{{ $lugar && !$tablero->fuera ? ' en ' . $lugar : '' }}: nombre, documento, historia, servicio, germen o antibiótico"
+               {{ $abierto ? '' : 'autofocus' }}>
+        <button type="button" class="rb-borrar js-borrar" {!! $f['search'] === null ? 'style="display:none"' : '' !!}>Borrar</button>
+        <button type="submit" class="r-btn">Buscar</button>
+    </form>
+    <div id="registros-anuncio" class="sr-only" aria-live="polite"></div>
+
+    {{-- Contenedor que se intercambia por AJAX en búsquedas, filtros y navegación
+         (sin recargar). --}}
+    <div id="registros-resultados">
+
+    @include('registros.partials.filtros')
+
+    {{-- Barra de contexto: dice qué se está viendo y, con un paciente abierto,
+         quién es y cómo pasar al siguiente. Se ancla arriba con position:sticky. --}}
     <div class="r-ctx">
-        @if($ctxServicio)
-            <a href="{{ route('registros.index') }}" class="r-ctx-volver js-nav" title="Volver a servicios">
-                <i class="fas fa-arrow-left"></i>
+        @if($abierto)
+            <a href="{{ $abierto['volver'] }}" id="volver" class="r-ctx-volver js-nav js-volver" title="Volver a la lista" aria-label="Volver a la lista">
+                <i class="fas fa-arrow-left" aria-hidden="true"></i>
+            </a>
+        @elseif($lugar !== null)
+            <a href="{{ $tablero->url($f['servicio'] !== null ? ['servicio' => null, 'grupo' => $tablero->grupoElegido()] : ['grupo' => null]) }}"
+               class="r-ctx-volver js-nav" title="Volver a los servicios" aria-label="Volver a los servicios">
+                <i class="fas fa-arrow-left" aria-hidden="true"></i>
             </a>
         @endif
         <div class="r-ctx-tit">
-            <span class="r-ctx-ruta">
-                @if($ctxServicio)
-                    <a href="{{ route('registros.index') }}" class="js-nav">Servicios</a>
-                    <i class="fas fa-chevron-right" style="font-size:.58rem"></i>
-                @else
-                    Registros por servicio
-                @endif
-            </span>
-            <h3>{{ $ctxServicio ?? 'Servicios' }}
-                @if($ctxServicio && ($gCtx = ($gruposServicio[$ctxServicio] ?? null))?->nombre)
-                    <span class="r-grupo-chip" style="{{ $gCtx->estiloBloque() }}vertical-align:middle;">{{ $gCtx->nombre }}</span>
-                @endif
-            </h3>
+            @if($abierto || $lugar !== null)
+                <span class="r-ctx-ruta">
+                    <a href="{{ $tablero->url(['servicio' => null, 'grupo' => null]) }}" class="js-nav">Servicios</a>
+                    @if($servicioSeleccionado !== null && $grupoRuta)
+                        <i class="fas fa-chevron-right" style="font-size:.58rem" aria-hidden="true"></i>
+                        <a href="{{ $tablero->url(['servicio' => null, 'grupo' => $grupoRuta->id]) }}" class="js-nav">{{ $grupoRuta->etiqueta() }}</a>
+                    @endif
+                    @if($abierto && $abierto['servicio'] !== $f['servicio'])
+                        <i class="fas fa-chevron-right" style="font-size:.58rem" aria-hidden="true"></i>
+                        <a href="{{ $tablero->url(['servicio' => $abierto['servicio'], 'grupo' => null]) }}" class="js-nav">{{ $abierto['servicio'] }}</a>
+                    @elseif($abierto || ($encabezado['titulo'] ?? null) !== $lugar)
+                        <i class="fas fa-chevron-right" style="font-size:.58rem" aria-hidden="true"></i>
+                        <a href="{{ $abierto ? $abierto['volver'] : $tablero->url(['search' => null]) }}" class="js-nav">{{ $lugar }}</a>
+                    @endif
+                </span>
+            @endif
+            <h3 id="registros-titulo" tabindex="-1" @if($tablero->nivel < $tablero->busqueda::PARECIDO && !$tablero->fuera) data-directo @endif>{{ $abierto ? ($pacientes->first()['paciente']->nombre ?: 'Sin nombre') : $encabezado['titulo'] }}</h3>
+            @if(!$abierto && ($encabezado['nota'] !== '' || count($tablero->puestos())))
+                <span class="rb-nota">
+                    {{ implode('. ', array_filter([$encabezado['nota'],
+                        count($tablero->puestos()) ? 'Filtros: ' . implode(', ', $tablero->puestos()) : ''])) }}
+                </span>
+            @endif
         </div>
 
-        {{-- Paciente abierto. Lo rellena el JS al desplegar su tarjeta, para no
-             necesitar una segunda cabecera fija encima de la primera. --}}
-        <span class="r-ctx-paciente js-ctx-paciente">
-            <i class="fas fa-user-injured"></i> <b></b>
-        </span>
+        {{-- El paciente desplegado en la lista: sigue a la vista al bajar por su bloque. --}}
+        <span class="r-ctx-paciente js-ctx-paciente"><i class="fas fa-user-injured" aria-hidden="true"></i> <b></b></span>
 
         <div class="r-ctx-nums">
-            @if($ctxServicio)
-                <span class="r-chip r-chip--neut">
-                    <i class="fas fa-users mr-1"></i><b>{{ $ctxPacientes }}</b>&nbsp;{{ $ctxPacientes == 1 ? 'paciente' : 'pacientes' }}
-                </span>
-                @if($ctxProa > 0)
+            @if($abierto)
+                @if($abierto['lugar'] !== null && $tablero->total() > 1)
+                    <span class="rb-nota">{{ $abierto['lugar'] }} de {{ $tablero->total() }}</span>
+                @endif
+                @foreach(['anterior' => 'Anterior', 'siguiente' => 'Siguiente'] as $cual => $texto)
+                    @if($abierto[$cual])
+                        <a href="{{ $abierto[$cual] }}" id="{{ $cual }}" class="rb-op js-nav" data-foco="ficha">{{ $texto }}</a>
+                    @elseif($abierto['anterior'] || $abierto['siguiente'])
+                        <span class="rb-op rb-op--no" aria-hidden="true">{{ $texto }}</span>
+                    @endif
+                @endforeach
+            @elseif($tablero->dentro())
+                @if(($conProa = $tablero->conProa()) > 0)
                     <span class="r-chip r-chip--ok" title="Pacientes con tratamiento antibiótico en PROA">
-                        <i class="fas fa-capsules mr-1"></i><b>{{ $ctxProa }}</b>&nbsp;con PROA
+                        <i class="fas fa-capsules mr-1" aria-hidden="true"></i><b>{{ $conProa }}</b>&nbsp;con PROA
                     </span>
                 @endif
-            @else
-                <span class="r-chip r-chip--neut">
-                    <i class="fas fa-hospital-alt mr-1"></i><b>{{ $ctxServicios }}</b>&nbsp;{{ $ctxServicios == 1 ? 'servicio' : 'servicios' }}
-                </span>
+            @elseif($tablero->total() > 0)
+                <div class="rb-ver" role="group" aria-label="Cómo verlos">
+                    <a href="{{ $tablero->url(['ver' => null]) }}" id="ver-servicios" data-foco="mismo" class="js-nav" @if($f['ver'] === null) aria-current="true" @endif>Por servicio</a>
+                    <a href="{{ $tablero->url(['ver' => 'pacientes']) }}" id="ver-pacientes" data-foco="mismo" class="js-nav" @if($f['ver'] !== null) aria-current="true" @endif>Por paciente</a>
+                </div>
             @endif
         </div>
     </div>
 
-    {{-- Buscador y filtros en una sola línea. El botón "Filtrar" desapareció:
-         los selects ya recargan solos con onchange, así que no hacía nada. --}}
-    <form method="GET" action="{{ route('registros.index') }}" class="r-buscar">
-        @if($servicioSeleccionado)
-            <input type="hidden" name="servicio" value="{{ $servicioSeleccionado }}">
+    {{-- Un enlace guardado con el nombre viejo deja de encontrar el servicio
+         cuando el catálogo se estandariza ("1 PISO URGENCIAS SOAT" pasó a
+         ser "SOAT"). --}}
+    @if($tablero->servicioNoExiste !== null && !$abierto)
+        <div class="r-aviso r-aviso--adv">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>
+                <b>No se encontró el servicio «{{ $tablero->servicioNoExiste }}»</b>
+                Puede que el enlace sea antiguo: al estandarizar los servicios, varios
+                cambiaron de nombre. {{ $f['search'] !== null ? 'Se buscó en todos.' : 'Elígelo de nuevo en la lista.' }}
+            </span>
+        </div>
+    @endif
+
+    @if($pacienteNoEsta)
+        <div class="r-aviso r-aviso--adv">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>
+                <b>Ese paciente ya no está en este enlace</b>
+                Puede que hayan borrado su archivo y lo hayan vuelto a subir. Búscalo por su nombre o su documento.
+            </span>
+        </div>
+    @endif
+
+    @if(!$abierto)
+        @if(count($hermanos = $tablero->hermanos()))
+            <nav class="rb-hermanos" aria-label="Otros servicios del grupo">
+                @foreach($hermanos as $h)
+                    <a href="{{ $h['url'] }}" id="hermano-{{ md5($h['servicio']) }}" data-foco="mismo"
+                       class="js-nav {{ $loop->index >= 13 && count($hermanos) > 15 && !$h['activo'] ? 'rb-oculto' : '' }}"
+                       @if($h['activo']) aria-current="true" @endif>{{ $h['servicio'] }}
+                        <span class="rb-num" aria-hidden="true">{{ $h['pacientes'] }}</span><span class="sr-only">, {{ $tablero::cuantos($h['pacientes'], 'paciente') }}</span></a>
+                @endforeach
+                @if(count($hermanos) > 15)
+                    <button type="button" class="rb-enlace js-mas-hermanos">Ver todos</button>
+                @endif
+            </nav>
         @endif
-        <label class="r-buscar-caja">
-            <i class="fas fa-search"></i>
-            <input type="text" name="search" value="{{ $search }}"
-                   placeholder="Buscar por servicio, paciente o documento…" autofocus>
-        </label>
-        <select name="anio" class="r-select js-sin-buscador" onchange="$(this.form).trigger('submit')" title="Año">
-            <option value="">Año: todos</option>
-            @foreach($aniosDisponibles as $a)
-                <option value="{{ $a }}" {{ (string) $anio === (string) $a ? 'selected' : '' }}>{{ $a }}</option>
-            @endforeach
-        </select>
-        <select name="mes" class="r-select js-sin-buscador" onchange="$(this.form).trigger('submit')" title="Mes">
-            <option value="">Mes: todos</option>
-            @foreach($meses as $num => $nombre)
-                <option value="{{ $num }}" {{ (string) $mes === (string) $num ? 'selected' : '' }}>{{ $nombre }}</option>
-            @endforeach
-        </select>
-        <select name="tipo" class="r-select js-sin-buscador" onchange="$(this.form).trigger('submit')" title="Tipo de registro">
-            <option value="todos" {{ ($tipo ?? 'todos') === 'todos' ? 'selected' : '' }}>Todos los pacientes</option>
-            <option value="proa" {{ ($tipo ?? '') === 'proa' ? 'selected' : '' }}>Solo con PROA</option>
-            <option value="epidemiologia" {{ ($tipo ?? '') === 'epidemiologia' ? 'selected' : '' }}>Solo epidemiología</option>
-        </select>
-        <button type="submit" class="r-btn">Buscar</button>
-    </form>
 
-    @if(count($filtrosActivos))
-        <div class="r-filtros">
-            <span class="r-filtros-rot">Filtros</span>
-            @foreach($filtrosActivos as $f)
-                <span class="r-filtro">
-                    {{ $f['texto'] }}
-                    <a href="{{ $f['url'] }}" class="js-nav" title="Quitar este filtro"><i class="fas fa-times"></i></a>
-                </span>
-            @endforeach
-            <a href="{{ route('registros.index', array_filter(['servicio' => $servicioSeleccionado])) }}"
-               class="js-nav r-btn-tenue" style="color:#6b7280;">Limpiar todo</a>
-        </div>
-    @endif
-
-    {{-- Leyenda de grupos: el color de cada tarjeta dice a qué grupo pertenece.
-         Un grupo sin nombre (servicios que solo comparten color) muestra sus servicios. --}}
-    @if(!$ctxServicio && ($gruposLeyenda ?? collect())->isNotEmpty() && count($serviciosPaginados))
-        <div class="r-grupos-leyenda" aria-label="Grupos de servicios">
-            @foreach($gruposLeyenda as $g)
-                <span class="r-grupo-chip" style="{{ $g->estiloBloque() }}" title="{{ $g->etiqueta(null) }}">{{ $g->etiqueta() }}</span>
-            @endforeach
-            <span class="r-grupo-chip">Sin grupo</span>
-        </div>
-    @endif
-
-    {{-- GRID PRINCIPAL --}}
-    <div class="row {{ $ctxServicio ? 'justify-content-center' : '' }}">
-        @if(!$ctxServicio)
-            {{-- ============================================ --}}
-            {{-- VISTA SERVICIOS: Grid de tarjetas de servicios --}}
-            {{-- ============================================ --}}
-            @forelse($serviciosPaginados as $servicio)
-                @php
-                    $servicioNombre = $servicio->servicio;
-                    $totalPacientes = $servicio->pacientes;
-                    $totalProaServicio = $servicio->con_proa;
-                    $grupoTile = $gruposServicio[$servicioNombre] ?? null;
-                @endphp
-
-                <div class="col-servicio mb-3">
-                    {{-- El número de la tarjeta respeta los filtros: la lista que abre, también. --}}
-                    <a href="{{ route('registros.index', array_filter(['servicio' => $servicioNombre, 'anio' => $anio, 'mes' => $mes, 'tipo' => $tipo !== 'todos' ? $tipo : null])) }}"
-                       class="service-tile"
-                       @if($grupoTile) style="{{ $grupoTile->estiloBloque() }}" @endif
-                       title="{{ $servicioNombre }}{{ $grupoTile?->nombre ? ' · ' . $grupoTile->nombre : '' }}">
-                        <div class="service-tile-cab">
-                            <div class="service-tile-top">
-                                <span class="service-tile-ico"><i class="fas fa-hospital-alt"></i></span>
-                                <i class="fas fa-chevron-right service-tile-arrow"></i>
-                            </div>
-                            @if($grupoTile?->nombre)
-                                <span class="service-tile-grupo">{{ $grupoTile->nombre }}</span>
-                            @endif
-                            <h6 class="service-tile-name">{{ Str::limit($servicioNombre, 42) }}</h6>
-                        </div>
-                        <div class="service-tile-stats">
-                            <span class="service-tile-pac">
-                                <i class="fas fa-users mr-1"></i>{{ $totalPacientes }} paciente(s)
-                            </span>
-                            @if($totalProaServicio > 0)
-                                <span class="service-tile-proa" title="Pacientes con tratamiento antibiótico en PROA">
-                                    <i class="fas fa-capsules mr-1"></i>{{ $totalProaServicio }} PROA
-                                </span>
-                            @endif
-                        </div>
-                    </a>
-                </div>
-
-            @empty
-                <div class="col-12">
-                    @if(!empty($avisoSoloProa))
-                        <div class="alert alert-warning">
-                            <h6 class="mb-1"><i class="fas fa-exclamation-triangle mr-2"></i>{{ $avisoSoloProa['sin_sala'] ? 'Paciente sin servicio' : 'Paciente sin ficha' }}</h6>
-                            <p class="mb-1">
-                                <strong>{{ $avisoSoloProa['nombre'] ?: ('Documento ' . $avisoSoloProa['documento']) }}</strong>
-                                (doc. {{ $avisoSoloProa['documento'] }}@if(!empty($avisoSoloProa['sala'])) · {{ $avisoSoloProa['sala'] }}@endif)
-                                @if($avisoSoloProa['sin_sala'])
-                                    tiene órdenes de PROA que llegaron sin la sala, así que no se sabe en qué servicio mostrarlo.
-                                @else
-                                    tiene órdenes de PROA cargadas con el formato anterior, que no creaba al paciente.
-                                @endif
-                            </p>
-                            <small class="text-muted">Aparecerá en su servicio cuando venga {{ $avisoSoloProa['sin_sala'] ? 'con sala ' : '' }}en un archivo de microbiología o de PROA.</small>
-                        </div>
+        @if(!empty($avisoSoloProa))
+            <div class="r-aviso r-aviso--adv">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span>
+                    <b>{{ $avisoSoloProa['sin_sala'] ? 'Paciente sin servicio' : 'Paciente sin ficha' }}</b>
+                    <strong>{{ $avisoSoloProa['nombre'] ?: ('Documento ' . $avisoSoloProa['documento']) }}</strong>
+                    (doc. {{ $avisoSoloProa['documento'] }}@if(!empty($avisoSoloProa['sala'])) · {{ $avisoSoloProa['sala'] }}@endif)
+                    @if($avisoSoloProa['sin_sala'])
+                        tiene órdenes de PROA que llegaron sin la sala, así que no se sabe en qué servicio mostrarlo.
                     @else
-                        <div class="alert alert-info text-center">
-                            <i class="fas fa-info-circle mr-2"></i>No se encontraron servicios.
-                        </div>
+                        tiene órdenes de PROA cargadas con el formato anterior, que no creaba al paciente.
                     @endif
-                </div>
-            @endforelse
+                    Aparecerá en su servicio cuando venga {{ $avisoSoloProa['sin_sala'] ? 'con sala ' : '' }}en un archivo de microbiología o de PROA.
+                </span>
+            </div>
+        @endif
 
-        @else
-            {{-- ============================================ --}}
-            {{-- VISTA PACIENTES: Grid expandido de pacientes del servicio --}}
-            {{-- ============================================ --}}
+        @php $ideas = $tablero->ideas(); @endphp
+        @php $quitar = $encabezado['quitar'] && $tablero->total() === 0; @endphp
+        @if($quitar || count($ideas))
+            <div class="rb-ideas">
+                @if($quitar)
+                    <a href="{{ $tablero->urlSinFiltros() }}" class="rb-op js-nav js-item" data-foco="titulo">Quitar los filtros</a>
+                @endif
+                @foreach($ideas as $idea)
+                    <a href="{{ $idea['url'] }}" class="rb-op js-nav js-item" data-foco="titulo">Solo «{{ $idea['texto'] }}» <span class="rb-num">{{ $idea['pacientes'] }}</span></a>
+                @endforeach
+            </div>
+        @endif
+
+        @include('registros.partials.resultados')
+    @else
             @php
                 $servicioKey = 'servicio-' . md5((string) $servicioSeleccionado);
             @endphp
 
-            {{-- Un enlace guardado con el nombre viejo deja de encontrar el servicio
-                 cuando el catálogo se estandariza ("1 PISO URGENCIAS SOAT" pasó a
-                 ser "SOAT"). --}}
-            @if($servicioNoExiste)
-                <div class="col-12">
-                    <div class="r-aviso r-aviso--adv">
-                        <i class="fas fa-triangle-exclamation"></i>
-                        <span>
-                            <b>No se encontró el servicio «{{ $servicioNoExiste }}»</b>
-                            Puede que el enlace sea antiguo: al estandarizar los servicios, varios
-                            cambiaron de nombre. Vuelve a la lista y elígelo de nuevo.
-                        </span>
-                        <a href="{{ route('registros.index') }}" class="r-btn js-nav"
-                           style="margin-left:auto;flex:0 0 auto;white-space:nowrap;">
-                            <i class="fas fa-arrow-left mr-1"></i> Ver los servicios
-                        </a>
-                    </div>
-                </div>
-            @endif
-
-            {{-- Info de paginación de pacientes --}}
-            @if($pacientes->isNotEmpty())
-                <div class="col-12 mb-2">
-                    <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
-                        <span class="text-muted small">
-                            <i class="fas fa-users mr-1"></i>
-                            Mostrando {{ $pacientesPaginados->firstItem() }}–{{ $pacientesPaginados->lastItem() }}
-                            de <strong>{{ $pacientesPaginados->total() }}</strong> pacientes
-                        </span>
-                    </div>
-                </div>
-            @endif
-
+            {{-- Lo que se pide al desplegar a un paciente en la lista de su servicio. --}}
+            @fragment('ficha')
             {{-- Catálogo CIE-10 compartido para el buscador de diagnóstico (una sola vez) --}}
             <datalist id="lista-diagnosticos">
-                @foreach(($catalogos['diagnosticos'] ?? collect()) as $dx)
+                @foreach($catalogos['diagnosticos'] as $dx)
                     <option value="{{ $dx->codigo }} - {{ $dx->descripcion }}"></option>
                 @endforeach
             </datalist>
 
-            @if($servicioSeleccionado)
-            <div class="col-12">
-                <div class="pacientes-scroll-container">
-                    <div class="row justify-content-center">
-                        @forelse($pacientes as $pacienteId => $info)
+                    <div class="rb-ficha">
+                        @foreach($pacientes as $pacienteId => $info)
                                 @php
                                     $paciente             = $info['paciente'];
                                     // Cada base llega en su archivo: el paciente puede tener una sola.
                                     $tieneMicro           = $info['tiene_micro'];
                                     $tienePROA            = $info['tiene_proa'];
                                     $pacienteKey          = $servicioKey . '-pac-' . md5($pacienteId);
-                                    // Estado general del paciente: completo si epidemiología está toda
-                                    // registrada y (no tiene PROA o PROA también está completo).
-                                    $pacienteCompleto     = $info['epi_completo'] && (!$tienePROA || $info['proa_completo']);
+                                    // En la ficha se abre solo lo que falta. Desplegado en la lista de un
+                                    // servicio no: taparía a los demás pacientes.
+                                    $epiAbierto           = !$info['epi_completo'] && !$enBloque;
+                                    $proaAbierto          = !$info['proa_completo'] && !$enBloque;
 
                                     // ── Resumen del paciente (qué falta, sin abrir el bloque) ───────
                                     // El agrupamiento por caso y el estado de cada medicamento se calculan
@@ -374,99 +293,35 @@
                                     )->count();
 
                                     $medSinRegistrar = $info['medicamentos']->reject(fn ($m) => $m['registrado'])->count();
-
-                                    // Texto del chip de la cabecera.
-                                    $totalPendientes = $microSinRegistrar + $medSinRegistrar;
-                                    $textoEstado     = $pacienteCompleto
-                                        ? 'Completo'
-                                        : ($totalPendientes > 0
-                                            ? $totalPendientes . ' ' . ($totalPendientes == 1 ? 'pendiente' : 'pendientes')
-                                            : 'Falta registrar');
                                 @endphp
 
-                                <div class="col-xl-9 col-lg-10 col-md-12 mb-3">
-                                    <div class="card patient-card shadow-lg">
-                            <div class="card-header patient-header js-patient-block {{ $pacienteCompleto ? 'r-rail-ok' : 'r-rail-pend' }}" data-toggle="collapse" data-target="#{{ $pacienteKey }}" role="button">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <div class="d-flex align-items-center">
-                                        <span class="patient-avatar mr-3">
-                                            <i class="fas fa-user-injured text-primary"></i>
-                                        </span>
-                                        <div>
-                                            <strong class="text-dark">{{ $paciente?->nombre ?? 'Sin nombre' }}</strong>
-                                            <small class="d-block text-muted">
-                                                ID {{ $paciente?->identificador_unico ?: '—' }}
-                                                · HC {{ $paciente?->id_historia ?: '—' }}
-                                                {{-- El código del laboratorio ya no se disfraza de historia
-                                                     clínica: se muestra aparte y con su nombre. --}}
-                                                @if($paciente?->codigo_lis)
-                                                    · <span title="Código interno del laboratorio (Epicenter). No es la historia clínica.">LIS {{ $paciente->codigo_lis }}</span>
-                                                @endif
-                                            </small>
-                                        </div>
-                                    </div>
-                                    <div class="d-flex align-items-center">
-                                        {{-- Chip de estado del paciente. Lo actualiza en vivo
-                                             actualizarEstadoPaciente() al guardar por AJAX. --}}
-                                        <span class="r-chip js-chip-estado js-chip-paciente mr-2 {{ $pacienteCompleto ? 'r-chip--ok' : 'r-chip--pend' }}"
-                                              title="{{ $pacienteCompleto ? 'Paciente completo' : 'Quedan registros por completar' }}">
-                                            <i class="fas {{ $pacienteCompleto ? 'fa-check' : 'fa-exclamation-circle' }} mr-1"></i>{{ $textoEstado }}
-                                        </span>
-                                        @if(! $tienePROA)
-                                            <span class="r-chip r-chip--info mr-2" title="Paciente solo en epidemiología">
-                                                <i class="fas fa-vial mr-1"></i>Solo epidemiología
-                                            </span>
-                                        @elseif($info['sin_micro'])
-                                            <span class="r-chip r-chip--info mr-2" title="Paciente sin muestras de microbiología">
-                                                <i class="fas fa-capsules mr-1"></i>Solo PROA
-                                            </span>
-                                        @else
-                                            <span class="r-chip r-chip--neut mr-2" title="Antibióticos con seguimiento PROA">
-                                                <b>{{ $info['medicamentos']->count() }}</b>&nbsp;{{ $info['medicamentos']->count() == 1 ? 'medicamento' : 'medicamentos' }}
-                                            </span>
-                                        @endif
-                                        <i class="fas fa-chevron-down collapse-icon text-muted" style="font-size: 1rem;"></i>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {{-- Resumen de lo que falta. Siempre visible: evita abrir el paciente
-                                 solo para descubrir que ya estaba todo registrado. --}}
-                            <div class="r-resumen">
-                                @if($tieneMicro)
-                                <span class="r-resumen-item js-resumen-epi r-resumen-item--{{ $info['epi_completo'] ? 'ok' : 'pend' }}">
-                                    <i class="fas {{ $info['epi_completo'] ? 'fa-check-circle' : 'fa-exclamation-circle' }}"></i>
-                                    Epidemiología
-                                </span>
-                                <span class="r-resumen-sep"></span>
-                                <span class="r-resumen-item">
-                                    <i class="fas fa-vial"></i>
-                                    <b>{{ $totalMicro }}</b>&nbsp;{{ $totalMicro == 1 ? 'microorganismo' : 'microorganismos' }}<!--
-                                    --><span class="js-resumen-micro-falta"{!! $microSinRegistrar ? '' : ' style="display:none"' !!}>{{ $microSinRegistrar ? ' · ' . $microSinRegistrar . ' sin registrar' : '' }}</span>
-                                </span>
-                                @elseif($info['sin_micro'])
-                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Sin microbiología</span>
-                                @elseif($info['sin_relacionar'])
-                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Microbiología sin relacionar</span>
-                                @else
-                                <span class="r-resumen-item"><i class="fas fa-vial"></i> Sin microbiología en esta hospitalización</span>
-                                @endif
-                                <span class="r-resumen-sep"></span>
-                                @if($tienePROA)
-                                    <span class="r-resumen-item">
-                                        <i class="fas fa-capsules"></i>
-                                        PROA <b>{{ $info['medicamentos']->count() }}</b>&nbsp;{{ $info['medicamentos']->count() == 1 ? 'medicamento' : 'medicamentos' }}<!--
-                                        --><span class="js-resumen-proa-falta"{!! $medSinRegistrar ? '' : ' style="display:none"' !!}>{{ $medSinRegistrar ? ' · ' . $medSinRegistrar . ' sin intervención' : '' }}</span>
-                                    </span>
-                                @else
-                                    <span class="r-resumen-item"><i class="fas fa-vial"></i> Sin PROA</span>
-                                @endif
-                            </div>
-
+                                <div>
+                                    <div class="card patient-card">
+                            @include('registros.partials.cabecera', ['c' => [
+                                'nombre' => $paciente?->nombre ?? 'Sin nombre', 'doc' => (string) $paciente?->identificador_unico,
+                                'hc' => $abierto['hc'], 'lis' => (string) $paciente?->codigo_lis,
+                                'micros' => $totalMicro, 'micro_falta' => $microSinRegistrar,
+                                'meds' => $info['medicamentos']->count(), 'med_falta' => $medSinRegistrar,
+                                'sin_micro' => $info['sin_micro'], 'sin_relacionar' => $info['sin_relacionar'],
+                                'otros' => $abierto['otros'],
+                            ]])
 
                             {{-- Contenido del paciente: Epidemiología y PROA --}}
-                            <div id="{{ $pacienteKey }}" class="collapse">
+                            <div id="{{ $pacienteKey }}" class="js-cuerpo">
                                 <div class="card-body p-3">
+
+                                    {{-- La ficha solo trae las muestras del periodo elegido. --}}
+                                    @if($abierto['otra_fecha'])
+                                        <div class="r-aviso r-aviso--info">
+                                            <i class="fas fa-calendar-alt"></i>
+                                            <span>
+                                                <b>Filtro de fecha: {{ $abierto['otra_fecha']['periodo'] }}</b>
+                                                {{ $abierto['otra_fecha']['muestras'] === 1 ? 'Hay 1 muestra de otra fecha que no se está mostrando'
+                                                    : 'Hay ' . $abierto['otra_fecha']['muestras'] . ' muestras de otras fechas que no se están mostrando' }}
+                                                · <a href="{{ $abierto['otra_fecha']['url'] }}" class="js-nav" data-foco="ficha">Ver todas las fechas</a>
+                                            </span>
+                                        </div>
+                                    @endif
 
                                     {{-- ========================================== --}}
                                     {{-- BLOQUE 1: EPIDEMIOLOGÍA (solo si llegó en el archivo de microbiología) --}}
@@ -477,6 +332,7 @@
                                         <div class="card-header bg-gradient-info text-white" 
                                              data-toggle="collapse" 
                                              data-target="#{{ $epiKey }}"
+                                             aria-expanded="{{ $epiAbierto ? 'true' : 'false' }}"
                                              role="button"
                                              style="cursor: pointer;">
                                             <div class="d-flex justify-content-between align-items-center">
@@ -494,7 +350,7 @@
                                                 <i class="fas fa-chevron-down collapse-icon"></i>
                                             </div>
                                         </div>
-                                        <div id="{{ $epiKey }}" class="collapse">
+                                        <div id="{{ $epiKey }}" class="collapse {{ $epiAbierto ? 'show' : '' }}">
                                             <div class="card-body p-3">
                                                 {{-- Identidad del paciente. Antes eran cinco campos de formulario que no
                                                      se pueden editar: si un dato no se edita, no debe parecer editable.
@@ -562,6 +418,7 @@
                                                         <div class="card-header bg-secondary text-white"
                                                              data-toggle="collapse"
                                                              data-target="#{{ $microKey }}"
+                                                             aria-expanded="{{ $loop->first ? 'true' : 'false' }}"
                                                              role="button"
                                                              style="cursor: pointer;">
                                                             @php $microRegistrado = collect($grupoMicro)->every(fn ($r) => (bool) $r->registrado); @endphp
@@ -1264,7 +1121,7 @@
                                             @endif
                                             @forelse($info['otras_muestras'] as $otroServicio)
                                                 {{ $loop->first ? 'Están en' : '' }}
-                                                <a href="{{ route('registros.index', ['servicio' => $otroServicio, 'search' => $paciente->identificador_unico]) }}" class="js-nav">{{ $otroServicio }}</a>{{ $loop->last ? '.' : ', ' }}
+                                                <a href="{{ route('registros.index', ['servicio' => $otroServicio, 'paciente' => $paciente->id]) }}" class="js-nav">{{ $otroServicio }}</a>{{ $loop->last ? '.' : ', ' }}
                                             @empty
                                                 No traen el servicio donde se tomaron.
                                             @endforelse
@@ -1280,6 +1137,7 @@
                                         <div class="card-header text-white {{ $info['proa_completo'] ? 'bg-proa-ok' : 'bg-proa-pend' }}"
                                              data-toggle="collapse"
                                              data-target="#{{ $pacienteKey }}-proa"
+                                             aria-expanded="{{ $proaAbierto ? 'true' : 'false' }}"
                                              role="button"
                                              style="cursor: pointer;">
                                             <div class="d-flex justify-content-between align-items-center">
@@ -1297,7 +1155,7 @@
                                                 <i class="fas fa-chevron-down collapse-icon"></i>
                                             </div>
                                         </div>
-                                        <div id="{{ $pacienteKey }}-proa" class="collapse">
+                                        <div id="{{ $pacienteKey }}-proa" class="collapse {{ $proaAbierto ? 'show' : '' }}">
                                             <div class="card-body p-3 bg-light">
 
                                     {{-- La identidad se lee en el bloque de epidemiología; si no lo hay, aquí. --}}
@@ -2028,36 +1886,9 @@
                         {{-- /paciente --}}
                     </div>
 
-                        @empty
-                            <div class="col-12">
-                                <div class="alert alert-info text-center">
-                                    <i class="fas fa-info-circle mr-2"></i>{{ count($filtrosActivos)
-                                        ? 'Ningún paciente de este servicio cumple los filtros.'
-                                        : 'No se encontraron pacientes en este servicio.' }}
-                                </div>
-                            </div>
-                        @endforelse
+                        @endforeach
                     </div>
-
-                    {{-- Paginación de pacientes dentro del servicio --}}
-                    @if($pacientesPaginados && $pacientesPaginados->hasPages())
-                        <div class="d-flex justify-content-center mt-3 mb-2">
-                            {{ $pacientesPaginados->links('pagination::bootstrap-4') }}
-                        </div>
-                    @endif
-
-                </div>
-            </div>
-            @endif
-
-        @endif
-    </div>
-
-    {{-- Paginación de servicios --}}
-    @if($serviciosPaginados->hasPages())
-        <div class="d-flex justify-content-center mt-4">
-            {{ $serviciosPaginados->links('pagination::bootstrap-4') }}
-        </div>
+            @endfragment
     @endif
     </div>{{-- /#registros-resultados --}}
 
@@ -2065,29 +1896,6 @@
 
 @section('css')
     <style>
-        /* Contenedor con scroll para pacientes */
-        .pacientes-scroll-container {
-            max-height: calc(100vh - 200px);
-            overflow-y: auto;
-            overflow-x: hidden;
-            padding-right: 10px;
-        }
-        /* Estilos del scrollbar */
-        .pacientes-scroll-container::-webkit-scrollbar {
-            width: 12px;
-        }
-        .pacientes-scroll-container::-webkit-scrollbar-track {
-            background: #f1f1f1;
-            border-radius: 10px;
-        }
-        .pacientes-scroll-container::-webkit-scrollbar-thumb {
-            background: #6e9eff;
-            border-radius: 10px;
-        }
-        .pacientes-scroll-container::-webkit-scrollbar-thumb:hover {
-            background: #4c7bd9;
-        }
-
         /* Bloques de Epidemiología y PROA — planos (sin gradiente), minimalista */
         .bg-gradient-info {
             background: #2a377e;   /* azul institucional */
@@ -2232,136 +2040,6 @@
             margin-left: 6px;
         }
 
-        /* ── Grid de servicios: 2 → 3 → 4 → 5 columnas según el ancho ── */
-        .col-servicio {
-            position: relative;
-            width: 100%;
-            padding-right: 12px;
-            padding-left: 12px;
-            flex: 0 0 50%;              /* móvil: 2 por fila */
-            max-width: 50%;
-        }
-        @media (min-width: 768px)  { .col-servicio { flex: 0 0 33.3333%; max-width: 33.3333%; } }  /* md: 3 */
-        @media (min-width: 1200px) { .col-servicio { flex: 0 0 25%;      max-width: 25%; } }        /* ancho: 4 */
-
-        /* ── Tiles de servicio: el mismo marco de las tarjetas de paciente (borde
-              fino gris, franja de color a la izquierda de la cabecera y pie
-              separado por una línea punteada), con el color de su grupo. Los
-              valores vienen de ServicioGrupo::estiloBloque(); estos son los del
-              servicio sin grupo (azul institucional, fondo al 7 %). ── */
-        .service-tile, .r-grupo-chip {
-            --tile-bg: #2a377e;
-            --tile-borde: #2a377e;
-            --tile-suave: #2a377e13;
-            --tile-fg: #ffffff;
-        }
-        .service-tile {
-            display: flex;
-            flex-direction: column;
-            height: 100%;
-            min-height: 162px;
-            background: #ffffff;
-            color: #262b34;
-            border: 1px solid #e7e9f2;
-            border-radius: 16px;
-            transition: border-color 0.16s ease, box-shadow 0.16s ease;
-        }
-        .service-tile-cab {
-            flex: 1 1 auto;
-            display: flex;
-            flex-direction: column;
-            padding: 14px 15px 12px 12px;
-            border-left: 4px solid var(--tile-borde);
-            border-radius: 15px 15px 0 0;
-            background: linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
-        }
-        /* Al pasar o enfocar se marca plano, sin sombra ni movimiento: contorno de
-           2px del color del grupo (borde + anillo sin difuminar, no mueve nada) y
-           el fondo un poco más intenso. */
-        .service-tile:hover,
-        .service-tile:focus-visible {
-            color: #262b34;
-            border-color: var(--tile-borde);
-            box-shadow: 0 0 0 1px var(--tile-borde);
-            text-decoration: none;
-            outline: 0;
-        }
-        .service-tile:hover .service-tile-cab,
-        .service-tile:focus-visible .service-tile-cab {
-            background: linear-gradient(var(--tile-suave), var(--tile-suave)),
-                        linear-gradient(var(--tile-suave), var(--tile-suave)), #ffffff;
-        }
-        .service-tile-top {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 12px;
-        }
-        .service-tile-ico {
-            width: 40px; height: 40px;
-            border-radius: 11px;
-            background: var(--tile-bg);
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.05rem;
-            color: var(--tile-fg);
-        }
-        .service-tile-arrow {
-            color: #6b7280;
-            font-size: 0.85rem;
-        }
-        .service-tile-name {
-            font-size: 0.92rem;
-            font-weight: 700;
-            line-height: 1.3;
-            color: #262b34;
-            margin: 0 0 auto;                /* empuja las stats al fondo */
-            display: -webkit-box;
-            -webkit-line-clamp: 2;           /* máx. 2 líneas */
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-        }
-        .service-tile-stats {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-            padding: 8px 15px 10px 16px;
-            border-top: 1px dashed var(--r-borde);
-            border-radius: 0 0 15px 15px;
-            background: var(--r-surface-2);
-        }
-        .service-tile-pac {
-            font-size: 0.76rem;
-            color: #464e5e;
-            white-space: nowrap;
-        }
-        .service-tile-grupo {
-            align-self: flex-start;
-            font-size: 0.68rem;
-            font-weight: 700;
-            letter-spacing: 0.02em;
-            text-transform: uppercase;
-            margin-bottom: 4px;
-            color: #464e5e;
-        }
-        .r-grupos-leyenda {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 6px;
-            margin: 0 0 14px;
-        }
-        .r-grupo-chip {
-            display: inline-block;
-            padding: 3px 11px;
-            border-radius: 999px;
-            font-size: 0.74rem;
-            font-weight: 700;
-            color: var(--tile-fg);
-            border: 1px solid rgba(0, 0, 0, 0.08);
-            background: var(--tile-bg);
-        }
         /* Microorganismo tóxico */
         .r-chip--toxico { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; font-weight: 700; }
         .r-aviso-mini {
@@ -2370,16 +2048,6 @@
             background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
             font-size: 0.74rem; line-height: 1.3;
         }
-        .service-tile-proa {
-            font-size: 0.72rem;
-            font-weight: 700;
-            background: #2fbf71;
-            color: #ffffff;
-            padding: 2px 9px;
-            border-radius: 999px;
-            white-space: nowrap;
-        }
-
         /* Tarjetas de paciente — planas y minimalistas */
         .patient-card {
             margin-bottom: 0 !important;
@@ -2411,14 +2079,6 @@
             font-size: 1.1rem;
             color: #2a377e !important;
         }
-        .patient-header {
-            cursor: pointer;
-            transition: background-color 0.18s ease;
-        }
-        .patient-header:hover {
-            background: #e4e9f7 !important;
-        }
-
         /* Tarjetas de medicamento — planas */
         .med-card {
             margin-bottom: 8px;
@@ -2640,16 +2300,10 @@
             border-left: 4px solid #2a377e;
             border-radius: 16px 16px 0 0;
         }
-        .patient-header:hover { background: #f7f9fd !important; }
 
         /* Bloques internos: bordes suaves y esquinas parejas */
         .med-card, .reg-card { border-radius: 12px; border-color: #ecedf4; }
         .med-card > .card-header, .reg-card > .card-header { background: #fbfcfe; }
-
-        /* Barra de scroll de pacientes — discreta */
-        .pacientes-scroll-container::-webkit-scrollbar-thumb { background: #cbd3ea; }
-        .pacientes-scroll-container::-webkit-scrollbar-thumb:hover { background: #2a377e; }
-        .pacientes-scroll-container::-webkit-scrollbar-track { background: transparent; }
 
         /* ── Paginación rediseñada (minimalista, píldoras) ── */
         .pagination { gap: 0; flex-wrap: wrap; }
@@ -2688,6 +2342,8 @@
             box-shadow: none;
         }
         .pagination .page-link:focus { box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.15); }
+
+@include('registros.partials.estilos')
     </style>
 @stop
 
@@ -2708,8 +2364,8 @@
                 var nombre = this.value ? $(this).find('option:selected').text() : '';
                 window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], nombre);
             });
-            window.avisosToxicosProa = function () {
-                $('.js-micro-select').each(function () {
+            window.avisosToxicosProa = function ($ambito) {
+                ($ambito || $(document)).find('.js-micro-select').each(function () {
                     if (this.value) { window.pintarAvisoToxico($(this).siblings('.js-aviso-toxico')[0], $(this).find('option:selected').text()); }
                 });
             };
@@ -2736,9 +2392,9 @@
             // Los selects largos (SITIO tiene 64 opciones, ANTIBIÓTICOS 37, TIPO
             // DE MUESTRA 33) pasan a Select2 para poder escribir y filtrar.
             //
-            // La conversión se hace al desplegar cada bloque, no al cargar: la
-            // página trae del orden de mil selects entre todos los pacientes y
-            // convertirlos de golpe la dejaba pegada varios segundos.
+            // Se convierte lo que está a la vista al abrir la ficha y, después, lo
+            // de cada bloque al desplegarlo: hacerlo con todos de golpe la dejaba
+            // pegada.
             var MIN_OPCIONES_BUSCABLE = 10;
 
             // Select2 solo trae inglés en su build completo, así que los textos van aquí.
@@ -2780,7 +2436,7 @@
                     });
             }
 
-            // Al desplegar cualquier bloque (paciente, microorganismo, PROA, curso)
+            // Al desplegar cualquier bloque (epidemiología, microorganismo, PROA, curso)
             // se convierten los selects que quedan a la vista.
             $(document).on('shown.bs.collapse', function (e) {
                 hacerBuscables($(e.target));
@@ -2863,6 +2519,7 @@
                                    'Completo', 'Todos los microorganismos registrados');
                 }
                 actualizarEstadoPaciente($form.closest('.patient-card'));
+                refrescarNumeros();
             }
 
             // PROA: al guardar una intervención esa dosis queda registrada; el
@@ -2883,6 +2540,7 @@
                     chipRegistrado($ph.find('.js-chip-estado'), 'Completo', 'Todos los antibióticos registrados');
                 }
                 actualizarEstadoPaciente($form.closest('.patient-card'));
+                refrescarNumeros();
             }
 
             // ── Avisos: un solo componente para éxito, advertencia y error ──
@@ -2936,6 +2594,10 @@
                 // para recalcular fechas y días. Esos eventos sintéticos no traen
                 // originalEvent, así que no cuentan como edición del usuario.
                 if (!e.originalEvent) { return; }
+                $(this).closest('form').find('.js-guardar-bar').addClass('r-visible');
+            });
+            // Elegir en un desplegable con buscador sí es del usuario, pero tampoco trae originalEvent.
+            $(document).on('select2:select select2:unselect', '.microorganismo-info-form select, .proa-form select', function () {
                 $(this).closest('form').find('.js-guardar-bar').addClass('r-visible');
             });
             $(document).on('click', '.js-guardar-atajo', function () {
@@ -3098,6 +2760,10 @@
                     if (d.dpto === actual) { $o.prop('selected', true); }
                     $sel.append($o);
                 });
+
+                // La lista llega cuando la ficha ya está abierta.
+                hacerBuscables($sel.parent());
+                avisarSelect2($sel);
             }
 
             function llenarMpios($sel, mpios, seleccionar) {
@@ -3133,9 +2799,9 @@
 
             // Llenar departamentos y, si hay valor guardado, sus municipios.
             // Se puede re-ejecutar tras un intercambio de contenido por AJAX.
-            function inicializarDane() {
+            function inicializarDane($ambito) {
                 getDeptos().then(function (deptos) {
-                    $('select.dane-depto').each(function () {
+                    ($ambito || $(document)).find('select.dane-depto').each(function () {
                         var $d = $(this);
                         llenarDeptos($d, deptos);
 
@@ -3432,6 +3098,9 @@
                     headers: { 'X-CSRF-TOKEN': token },
                     success: function (resp) {
                         if (resp && resp.success) {
+                            // Si estaba desplegado en la lista de su servicio, que vuelva a abrirse.
+                            var bloque = $scope.children('.js-bloque')[0];
+                            if (bloque) { history.replaceState({}, '', '#' + bloque.id); }
                             location.reload();
                         } else {
                             mostrarAviso($btn.closest('.epi-card'), 'err', 'No se pudo agrupar', (resp && resp.message) || 'Vuelve a intentarlo.');
@@ -3547,8 +3216,8 @@
             });
 
             // Disparar cálculos para registros que ya tienen valores
-            function dispararCalculos() {
-                $('.microorganismo-info-form').each(function () {
+            function dispararCalculos($ambito) {
+                ($ambito || $(document)).find('.microorganismo-info-form').each(function () {
                     var $form = $(this);
                     $form.find('select[name="tipo"]').trigger('change');
                     $form.find('[name="fecha_quirurgica_previa"]').trigger('change');
@@ -3557,19 +3226,7 @@
                     aplicarLogicaDispositivo($form);
                 });
             }
-            setTimeout(dispararCalculos, 500);
-
-            // ============================================================
-            // NAVEGACIÓN EN TIEMPO REAL (sin recargar la página)
-            // Búsquedas, filtros, paginación y tarjetas de servicio se cargan
-            // por AJAX intercambiando solo el contenedor de resultados.
-            // ============================================================
-            function reinitDinamico() {
-                window.avisosToxicosProa();
-                inicializarDane();
-                actualizarContadoresTratamiento();
-                setTimeout(dispararCalculos, 200);
-            }
+            setTimeout(function () { dispararCalculos(); }, 500);
 
             // Contador de tratamiento en vivo: "Día X de 7" en el bloque del curso
             // y el número de días en el campo "Tiempo de tratamiento".
@@ -3599,69 +3256,7 @@
             }
             actualizarContadoresTratamiento();
 
-            function cargarResultados(url, push) {
-                var $cont = $('#registros-resultados');
-                if (!$cont.length) { window.location = url; return; }
-                $cont.css({ opacity: 0.45, 'pointer-events': 'none' });
-
-                $.ajax({
-                    url: url,
-                    method: 'GET',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                    success: function (html) {
-                        var doc = new DOMParser().parseFromString(html, 'text/html');
-                        var nuevo = doc.getElementById('registros-resultados');
-                        if (nuevo) {
-                            $cont.html(nuevo.innerHTML).css({ opacity: '', 'pointer-events': '' });
-                            if (push) { try { history.pushState({ url: url }, '', url); } catch (e) {} }
-                            reinitDinamico();
-                            $('html, body').animate({ scrollTop: $cont.offset().top - 80 }, 200);
-                        } else {
-                            window.location = url; // respaldo
-                        }
-                    },
-                    error: function () {
-                        window.location = url; // respaldo: recarga normal
-                    }
-                });
-            }
-
-            // Buscador y filtros (mismo formulario GET)
-            $(document).on('submit', 'form[action="{{ route('registros.index') }}"]', function (e) {
-                e.preventDefault();
-                var base = '{{ route('registros.index') }}';
-                var qs = $(this).serialize();
-                cargarResultados(base + (qs ? '?' + qs : ''), true);
-            });
-
-            // La barra de contexto sigue al paciente abierto: así no hacen falta
-            // dos cabeceras fijas apiladas (la del servicio y la del paciente).
-            $(document).on('shown.bs.collapse show.bs.collapse', '.patient-card > .collapse', function () {
-                var nombre = $(this).closest('.patient-card')
-                                    .find('.patient-header strong').first().text().trim();
-                $('.js-ctx-paciente').addClass('r-visible').find('b').text(nombre);
-            });
-            $(document).on('hidden.bs.collapse', '.patient-card > .collapse', function () {
-                if ($('.patient-card > .collapse.show').length === 0) {
-                    $('.js-ctx-paciente').removeClass('r-visible').find('b').text('');
-                }
-            });
-
-
-            // Enlaces de navegación de la misma página (paginación, tarjetas de
-            // servicio, "Volver a Servicios", limpiar filtros).
-            $(document).on('click', '#registros-resultados a[href], a.js-nav[href]', function (e) {
-                var href = $(this).attr('href') || '';
-                if (!href || href.charAt(0) === '#' || $(this).attr('target')) { return; }
-                if (href.indexOf('{{ route('registros.index') }}') === -1 && href.indexOf('?') === -1) { return; }
-                e.preventDefault();
-                cargarResultados(href, true);
-            });
-
-            // Botón atrás/adelante del navegador
-            $(window).on('popstate', function () {
-                cargarResultados(window.location.href, false);
-            });
+@include('registros.partials.guion')
         });
     </script>
 @stop

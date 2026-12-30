@@ -23,10 +23,10 @@ use App\Models\Tratamiento;
 use App\Support\AlertasProa;
 use App\Support\CruceFechas;
 use App\Support\Estandarizador;
-use App\Support\GruposServicio;
 use App\Support\Identidad;
 use App\Support\ProaCursos;
-use Illuminate\Database\Query\Builder;
+use App\Support\ResumenRegistros;
+use App\Support\TableroRegistros;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -34,14 +34,18 @@ use Illuminate\Support\Facades\DB;
 
 class RegistrosController extends Controller
 {
+    /** Cuántos de los últimos pacientes que abrió cada quien se recuerdan. */
+    private const RECIENTES = 4;
+
     /**
      * Pacientes por servicio, con su microbiología y su PROA.
      *
      * Un paciente aparece en los servicios donde tuvo una muestra y en los que
-     * tuvo una orden de antibiótico: puede venir solo de una de las dos bases
-     * (ver presencias()). Los dos bloques cuelgan del mismo paciente por
-     * `paciente_id`; cuáles muestras son de la misma hospitalización que un
-     * antibiótico lo decide CruceFechas.
+     * tuvo una orden de antibiótico: puede venir solo de una de las dos bases.
+     * Quién aparece, qué le falta y todos los números salen de TableroRegistros;
+     * aquí se arma además la ficha del paciente abierto. Los dos bloques cuelgan
+     * del mismo paciente por `paciente_id`; cuáles muestras son de la misma
+     * hospitalización que un antibiótico lo decide CruceFechas.
      */
     public function index(Request $request)
     {
@@ -56,110 +60,63 @@ class RegistrosController extends Controller
             }
         }
 
-        $search = trim((string) $request->get('search', ''));
-        $anio = $request->get('anio');
-        $mes  = $request->get('mes');
-        // Filtro de tipo: 'todos' | 'proa' (con PROA) | 'epidemiologia' (sin PROA)
-        $tipo = $request->get('tipo') ?: 'todos';
+        $resumen = ResumenRegistros::cargar();
+        $tablero = new TableroRegistros($resumen, $request->query());
+        $search = (string) $tablero->filtros['search'];
 
-        // ── Años con datos, de cualquiera de las dos bases ─────────────────
-        $aniosDisponibles = DB::table('seguimiento_microbiologico')->whereNotNull('fecha_toma_muestra')
-            ->selectRaw('SUBSTR(fecha_toma_muestra, 1, 4) as anio')
-            ->union(DB::table('deta_procedimientos')->whereNotNull('Fec_Sumistro')->whereNotNull('paciente_id')
-                ->where('es_antimicrobiano', true)->selectRaw('SUBSTR(Fec_Sumistro, 1, 4) as anio'))
-            ->pluck('anio')->map(fn ($a) => (int) $a)
-            // Hay fechas mal digitadas en los archivos (año 0202): no son un año para filtrar.
-            ->filter(fn ($a) => $a >= 2000)->unique()->sortDesc()->values();
+        // ── Paciente abierto ───────────────────────────────────────────────
+        $pacienteId = $request->integer('paciente') ?: null;
+        // Los avisos guardados llegan con el servicio y el documento: abren al
+        // paciente. Mientras se escribe en el buscador no, que quitaría la lista.
+        if ($pacienteId === null && $tablero->servicio !== null && ! $request->ajax()) {
+            $pacienteId = $tablero->unicoPorDocumento();
+        }
+        $en = $request->query('en');
+        $abierto = $pacienteId === null ? null : $tablero->abrir($pacienteId, is_string($en) ? $en : null);
 
-        // El nombre se toma como está guardado: el enlace puede traerlo con
-        // otras mayúsculas. Null si no hay ningún paciente en ese servicio.
-        $pedido = $request->get('servicio');
-        $servicioSeleccionado = filled($pedido)
-            ? $this->presencias(null, null)->where('servicio', $pedido)->value('servicio')
-            : null;
-        $servicioNoExiste = filled($pedido) && $servicioSeleccionado === null ? $pedido : null;
-
-        // ── Servicios con sus conteos ──────────────────────────────────────
-        // Con un servicio abierto solo se cuenta ese (barra de contexto).
-        $serviciosPaginados = $this->presencias($anio, $mes, $tipo)
-            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search, $servicioSeleccionado) {
-                $w->whereIn('presencias.paciente_id', $this->pacientesQueCoinciden($search));
-                if ($servicioSeleccionado === null) {
-                    $w->orWhere('servicio', 'like', "%{$search}%");
-                }
-            }))
-            ->when($servicioSeleccionado, fn ($q) => $q->where('servicio', $servicioSeleccionado))
-            ->when($servicioNoExiste, fn ($q) => $q->whereRaw('1 = 0'))
-            ->groupBy('servicio')
-            ->orderBy('servicio')
-            ->selectRaw('servicio, COUNT(DISTINCT presencias.paciente_id) as pacientes, COUNT(DISTINCT con_proa.paciente_id) as con_proa')
-            ->paginate(12)
-            ->withQueryString();
-
-        $serviciosNombres = $servicioSeleccionado ? collect([$servicioSeleccionado]) : $serviciosPaginados->pluck('servicio');
-
-        // Grupo de clasificación de cada servicio de la página: su color pinta
-        // la tarjeta. Se resuelve por el catálogo y sus equivalencias porque la
-        // ubicación llega tal cual vino en el archivo.
-        $gruposServicio = GruposServicio::deUbicaciones($serviciosNombres);
-        $gruposLeyenda = \App\Models\ServicioGrupo::with('servicios')->orderBy('orden')->orderBy('nombre')->get();
-
-        // Solo si no está en ningún servicio: con filtros puestos, el cero es de ellos.
-        $avisoSoloProa = $search !== '' && $serviciosPaginados->total() === 0 && $servicioNoExiste === null
-            && ! $this->presencias(null, null)->whereIn('presencias.paciente_id', $this->pacientesQueCoinciden($search))->exists()
-            ? $this->ordenesSinPaciente($search)
-            : null;
-
-        // ── Pacientes del servicio abierto ─────────────────────────────────
-        $pacientesPaginados = null;
         $pacientes = collect();
         $microsPorPaciente = collect();
         $intervenciones = collect();
         $servinte = collect();
         $servinteCorte = null;
 
-        if ($servicioSeleccionado) {
-            $pacientesPaginados = $this->presencias($anio, $mes, $tipo)
-                ->where('servicio', $servicioSeleccionado)
-                ->when($search !== '', fn ($q) => $q->whereIn('presencias.paciente_id', $this->pacientesQueCoinciden($search)))
-                ->groupBy('presencias.paciente_id')
-                ->orderBy('presencias.paciente_id')
-                ->select('presencias.paciente_id')
-                ->paginate(20, pageName: 'pag')
-                ->withQueryString();
-
-            $ids = $pacientesPaginados->pluck('paciente_id');
-            $fichas = Paciente::whereIn('id', $ids)->get()->keyBy('id');
+        if ($abierto) {
+            $ficha = Paciente::findOrFail($pacienteId);
 
             // Todas las muestras del paciente, no solo las de este servicio:
             // hacen falta para saber cuáles son de la misma hospitalización.
-            $muestras = EpidemiologiaRegistro::whereIn('paciente_id', $ids)
-                ->with('paciente')->orderByDesc('fecha_toma_muestra')->orderBy('id')->get()->groupBy('paciente_id');
-            $dosis = Procedimiento::whereIn('paciente_id', $ids)
-                ->orderBy('Fec_Sumistro')->orderBy('id')->get()->groupBy('paciente_id');
-            $intervenciones = IntervencionProa::whereIn('id_deta_procedimiento', $dosis->flatten(1)->pluck('id'))
+            $muestras = EpidemiologiaRegistro::where('paciente_id', $pacienteId)
+                ->with('paciente')->orderByDesc('fecha_toma_muestra')->orderBy('id')->get();
+            $dosis = Procedimiento::where('paciente_id', $pacienteId)
+                ->orderBy('Fec_Sumistro')->orderBy('id')->get();
+            $intervenciones = IntervencionProa::whereIn('id_deta_procedimiento', $dosis->pluck('id'))
                 ->get()->keyBy('id_deta_procedimiento');
 
-            foreach ($ids as $id) {
-                if ($fichas->has($id)) {
-                    $pacientes[$id] = $this->armarPaciente(
-                        $fichas[$id], $muestras->get($id, collect()), $dosis->get($id, collect()),
-                        $intervenciones, $servicioSeleccionado, $anio, $mes
-                    );
-                }
-            }
+            $pacientes[$pacienteId] = $this->armarPaciente(
+                $ficha, $muestras, $dosis, $intervenciones, $abierto['servicio'], $abierto['entra']
+            );
 
-            // Cuántos microorganismos tiene cada paciente en total, no solo en
+            // Cuántos microorganismos tiene el paciente en total, no solo en
             // este servicio: decide si se ofrece copiarles los datos del paciente.
             // Un caso cuenta como uno aunque sus muestras traigan nombres distintos.
-            $microsPorPaciente = $muestras->map(fn ($filas) => $filas->toBase()
-                ->unique(fn ($f) => \App\Models\CasoMicroorganismo::claveBloque($f))->count());
+            $microsPorPaciente[$pacienteId] = $muestras->toBase()
+                ->unique(fn ($f) => \App\Models\CasoMicroorganismo::claveBloque($f))->count();
 
-            [$servinte, $servinteCorte] = $this->datosServinte($fichas);
+            [$servinte, $servinteCorte] = $this->datosServinte(collect([$pacienteId => $ficha]));
+            $this->recordar($pacienteId, $abierto['servicio']);
         }
 
-        // ── 5. Catálogos para formularios ─────────────────────────────────
-        $catalogos = [
+        // Solo si nadie coincide: con filtros puestos, el cero es de ellos.
+        $avisoSoloProa = $search !== '' && $tablero->nivel === 0 ? $this->ordenesSinPaciente($search) : null;
+
+        // Desplegado en la lista de su servicio: se responde solo la ficha, y las
+        // listas de diagnósticos la primera vez.
+        $enBloque = $abierto !== null && $request->ajax() && $request->has('bloque');
+
+        $sinNada = array_filter($tablero->filtros) === [] && $tablero->servicioNoExiste === null;
+
+        // ── Catálogos para los formularios de la ficha ─────────────────────
+        $catalogos = ! $abierto ? [] : [
             'sisInternacional'    => SisInternacional::orderBy('descripcion')->get(),
             'frecuencias'         => Frecuencia::orderBy('descripcion')->get(),
             'perfiles'            => Perfil::orderBy('descripcion')->get(),
@@ -181,81 +138,54 @@ class RegistrosController extends Controller
             // plantillas. Vacía = el campo sigue siendo texto libre.
             'plantillasObservaciones' => \App\Models\PlantillaObservacion::orderBy('descripcion')
                 ->pluck('descripcion')->map(fn ($t) => trim($t))->filter()->unique()->values(),
-            // Catálogo CIE-10 para el buscador de diagnóstico (solo en la vista de
-            // pacientes, que es donde se muestran los formularios).
-            'diagnosticos'        => $servicioSeleccionado
-                ? Diagnostico::orderBy('codigo')->get(['codigo', 'descripcion'])
-                : collect(),
+            // Catálogo CIE-10 para el buscador de diagnóstico.
+            'diagnosticos'        => $enBloque && ! $request->has('dx') ? []
+                : Diagnostico::orderBy('codigo')->get(['codigo', 'descripcion']),
         ];
 
-        return view('registros.index', [
-            'microsPorPaciente'     => $microsPorPaciente,
-            'serviciosPaginados'    => $serviciosPaginados,
+        $vista = view('registros.index', [
+            'tablero'               => $tablero,
+            'pacientesPaginados'    => $tablero->pagina($request->integer('pag', 1)),
+            'aniosDisponibles'      => array_keys($resumen->periodos()),
+            'recientes'             => $sinNada && ! $abierto ? $tablero->recientes($this->recientes()) : [],
+            'avisoSoloProa'         => $avisoSoloProa,
+            // Un aviso o un enlace guardado con el número de un paciente que se borró.
+            'pacienteNoEsta'        => $pacienteId !== null && $abierto === null,
+            // Ficha: dónde queda en la lista y sus datos.
+            'abierto'               => $abierto,
+            'enBloque'              => $enBloque,
             'pacientes'             => $pacientes,
-            'search'                => $search,
+            'microsPorPaciente'     => $microsPorPaciente,
             'intervenciones'        => $intervenciones,
             'catalogos'             => $catalogos,
-            'servicioSeleccionado'  => $servicioSeleccionado,
-            'servicioNoExiste'      => $servicioNoExiste,
-            'avisoSoloProa'         => $avisoSoloProa,
-            'anio'                  => $anio,
-            'mes'                   => $mes,
-            'tipo'                  => $tipo,
-            'aniosDisponibles'      => $aniosDisponibles,
-            'gruposServicio'        => $gruposServicio,
-            'gruposLeyenda'         => $gruposLeyenda,
-            'pacientesPaginados'    => $pacientesPaginados,
             // Datos recuperados de SERVINTE, indexados por paciente_id.
             'servinte'              => $servinte,
             'servinteCorte'         => $servinteCorte,
         ]);
+
+        return $enBloque ? $vista->fragment('ficha') : $vista;
     }
 
     /**
-     * En qué servicios estuvo cada paciente: una fila por muestra y una por
-     * orden de antibiótico. Es la única fuente de los conteos, los filtros y la
-     * paginación; por eso el número de la tarjeta es el de la lista.
+     * Los últimos pacientes que abrió quien está en la página. Se guarda solo su
+     * número interno y el servicio, en el servidor: en el navegador quedarían a la
+     * vista del siguiente que use el computador.
      *
-     * Columnas: presencias.paciente_id, servicio y con_proa.paciente_id (null si
-     * el paciente no tiene ningún antibiótico).
+     * @return array<int, string>  id de paciente => servicio, el más reciente primero
      */
-    private function presencias($anio, $mes, string $tipo = 'todos'): Builder
+    private function recientes(): array
     {
-        $de = fn (string $tabla, string $servicio, string $fecha) => DB::table($tabla)
-            ->whereNotNull('paciente_id')->whereNotNull($servicio)->where($servicio, '<>', '')
-            ->when($anio, fn ($q) => $q->whereYear($fecha, $anio))
-            ->when($mes, fn ($q) => $q->whereMonth($fecha, $mes))
-            ->select('paciente_id', "{$servicio} as servicio");
+        $guardados = Cache::get('registros.recientes.' . auth()->id());
 
-        $antibioticos = fn ($q) => $q->where('es_antimicrobiano', true);
-
-        return DB::query()
-            ->fromSub(
-                $de('seguimiento_microbiologico', 'ubicacion', 'fecha_toma_muestra')
-                    ->unionAll($de('deta_procedimientos', 'Servicio', 'Fec_Sumistro')->tap($antibioticos)),
-                'presencias'
-            )
-            ->leftJoinSub(
-                DB::table('deta_procedimientos')->whereNotNull('paciente_id')->tap($antibioticos)->select('paciente_id')->distinct(),
-                'con_proa', 'con_proa.paciente_id', '=', 'presencias.paciente_id'
-            )
-            ->when($tipo === 'proa', fn ($q) => $q->whereNotNull('con_proa.paciente_id'))
-            ->when($tipo === 'epidemiologia', fn ($q) => $q->whereNull('con_proa.paciente_id'));
+        return is_array($guardados) ? $guardados : [];
     }
 
-    private function pacientesQueCoinciden(string $search): Builder
+    private function recordar(int $pacienteId, string $servicio): void
     {
-        // Cada archivo puede traer el documento con puntos o ceros, y la ficha
-        // guarda el del primero que llegó.
-        $documentos = array_filter([$search, Identidad::documentoCruzable($search)]);
-
-        return DB::table('pacientes')->select('id')->where(fn ($q) => $q
-            ->where('nombre', 'like', "%{$search}%")
-            ->orWhere('identificador_unico', 'like', "%{$search}%")
-            ->orWhereIn('identificador_unico', $documentos)
-            ->orWhereIn('id', DB::table('seguimiento_microbiologico')->whereIn('identificador_unico', $documentos)->whereNotNull('paciente_id')->select('paciente_id'))
-            ->orWhereIn('id', DB::table('deta_procedimientos')->whereIn('Num_Ident', $documentos)->whereNotNull('paciente_id')->select('paciente_id'))
-            ->orWhere('id_historia', 'like', "%{$search}%"));
+        $lista = [$pacienteId => $servicio] + $this->recientes();
+        // Se quita la anterior por si a la tabla le falta la llave: ver ResumenRegistros::guardar().
+        Cache::forget('registros.recientes.' . auth()->id());
+        Cache::put('registros.recientes.' . auth()->id(), array_slice($lista, 0, self::RECIENTES, true), now()->addDays(15));
     }
 
     /**
@@ -265,8 +195,11 @@ class RegistrosController extends Controller
      */
     private function ordenesSinPaciente(string $search): ?array
     {
+        // El documento puede venir con puntos o ceros, en la orden o en lo escrito.
+        $documentos = array_values(array_unique(array_filter([$search, Identidad::documentoCruzable($search)])));
+
         $orden = Procedimiento::where(fn ($q) => $q->whereNull('paciente_id')->orWhereNull('Servicio')->orWhere('Servicio', ''))
-            ->where(fn ($q) => $q->where('Num_Ident', $search)
+            ->where(fn ($q) => $q->whereIn('Num_Ident', $documentos)
                 ->when(ctype_digit($search), fn ($w) => $w->orWhere('Hist_Clinica', $search)))
             ->first(['paciente_id', 'Num_Ident', 'Medico_Trata', 'Nom_Sala']);
 
@@ -283,9 +216,10 @@ class RegistrosController extends Controller
      *
      * @param  Collection  $muestras  todas las del paciente, la más reciente primero
      * @param  Collection  $dosis     todas sus órdenes, la más antigua primero
+     * @param  \Closure  $entra  si una fecha (Y-m-d) está en el periodo elegido
      */
     private function armarPaciente(Paciente $paciente, Collection $muestras, Collection $dosis,
-                                   Collection $intervenciones, string $servicio, $anio, $mes): array
+                                   Collection $intervenciones, string $servicio, \Closure $entra): array
     {
         // El extracto de Servinte traía todas las órdenes del paciente. Solo los
         // antimicrobianos llevan curso: si no se separan, una jeringa abriría su
@@ -298,36 +232,31 @@ class RegistrosController extends Controller
         );
 
         $clave = Estandarizador::clave($servicio);
-        $enPeriodo = fn ($fecha) => (! $anio && ! $mes) || ($fecha !== null
-            && (! $anio || $fecha->year === (int) $anio) && (! $mes || $fecha->month === (int) $mes));
-
-        $visibles = $muestras->filter(
-            fn ($m) => Estandarizador::clave($m->ubicacion) === $clave && $enPeriodo($m->fecha_toma_muestra)
-        );
 
         // Hospitalizaciones por las que el paciente está en este servicio, según
         // sus antibióticos. Una orden sin una fecha de ingreso válida no dice cuál es.
-        // El filtro de fechas decide qué se muestra, no a qué hospitalización es.
         $formulados = $antibioticos->filter(fn ($d) => Estandarizador::clave($d->Servicio) === $clave);
-        $clavesDe = fn ($ordenes) => $ordenes->map(fn ($d) => CruceFechas::claveDe($d))->unique()
+        $todas = $formulados->map(fn ($d) => CruceFechas::claveDe($d))->unique()
             ->filter(fn ($k) => $k !== null && isset($hospitalizaciones[$k]));
-        $todas = $clavesDe($formulados);
         $deEsta = $todas->flatMap(fn ($k) => $porHospitalizacion->get($k, collect()))->pluck('id');
         $sinSaber = $formulados->contains(fn ($d) => ! isset($hospitalizaciones[CruceFechas::claveDe($d) ?? '']));
 
-        // Si una de esas hospitalizaciones no tiene muestras a la vista, se suman
-        // las suyas: primero las de este servicio y, si no hay, las de otros. Son
-        // las que explican el antibiótico, y una muestra de otra época en este
-        // servicio no puede taparlas.
-        $faltan = $clavesDe($formulados->filter(fn ($d) => $enPeriodo($d->Fec_Sumistro)))
-            ->map(fn ($k) => $porHospitalizacion->get($k, collect()))
-            ->filter(fn ($suyas) => $visibles->whereIn('id', $suyas->pluck('id'))->isEmpty())
-            ->flatMap(function ($suyas) use ($clave) {
-                $deAqui = $suyas->filter(fn ($m) => Estandarizador::clave($m->ubicacion) === $clave);
-
-                return ($deAqui->isNotEmpty() ? $deAqui : $suyas)->pluck('id');
-            });
-        $visibles = $muestras->whereIn('id', $visibles->pluck('id')->merge($faltan));
+        // La misma regla con que se cuenta lo que falta en la lista. La fecha
+        // elegida decide qué se muestra, no a qué hospitalización es.
+        $visibles = $muestras->whereIn('id', array_keys(ResumenRegistros::visibles(
+            $muestras->map(fn ($m) => [
+                'id'    => $m->id,
+                'serv'  => Estandarizador::clave($m->ubicacion),
+                'fecha' => $m->fecha_toma_muestra?->format('Y-m-d'),
+                'hosp'  => CruceFechas::deMuestra($m->fecha_toma_muestra, $hospitalizaciones),
+            ])->all(),
+            $formulados->map(fn ($d) => [
+                'serv'  => $clave,
+                'fecha' => $d->Fec_Sumistro?->format('Y-m-d'),
+                'hosp'  => $todas->contains($k = CruceFechas::claveDe($d)) ? $k : null,
+            ])->all(),
+            $clave, $entra
+        )));
 
         // Agrupar por antibiótico en MAYÚSCULA para que un mismo fármaco no
         // aparezca en varios bloques por diferencias de capitalización.

@@ -18,6 +18,8 @@
 --}}
 @php
     $sv = $paciente ? ($servinte ?? collect())->get($paciente->id) : null;
+    // La historia que solo viene en las órdenes de PROA: es la misma que muestra la cabecera.
+    $hcProa = $paciente?->id_historia ? '' : ($abierto['hc'] ?? '');
     $corteTexto = !empty($servinteCorte) ? \Carbon\Carbon::parse($servinteCorte)->format('d/m/Y') : null;
 @endphp
 
@@ -26,6 +28,9 @@
     <dd>
         @if($paciente?->id_historia)
             {{ $paciente->id_historia }}
+        @elseif($hcProa !== '')
+            {{ $hcProa }}
+            <small class="text-muted d-block">Según el archivo de PROA.</small>
         @elseif(empty($servinteCorte))
             <span class="text-muted">—</span>
             <small class="text-muted d-block">Llega con el archivo de PROA.</small>

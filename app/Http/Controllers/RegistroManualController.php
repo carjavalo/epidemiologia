@@ -194,7 +194,7 @@ class RegistroManualController extends Controller
             ->with('success', ($nuevo ? 'Paciente creado' : 'Paciente encontrado') . ' y caso registrado: '
                 . "{$registro->microorganismo} en {$registro->ubicacion}.")
             ->with('registro_manual', [
-                'url'    => route('registros.index', ['servicio' => $registro->ubicacion, 'search' => $paciente->identificador_unico]),
+                'url'    => route('registros.index', ['servicio' => $registro->ubicacion, 'paciente' => $paciente->id]),
                 'nombre' => $paciente->nombre,
             ]);
     }

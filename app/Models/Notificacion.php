@@ -37,9 +37,9 @@ class Notificacion extends Model
     }
 
     /**
-     * URL a la página de registros posicionada en el paciente (servicio +
-     * búsqueda por documento), para que el clic en la notificación lleve al
-     * microorganismo / tratamiento correspondiente y no a la lista general.
+     * URL a la página de registros con el paciente abierto en su servicio, para
+     * que el clic en la notificación lleve al microorganismo / tratamiento
+     * correspondiente y no a la lista general.
      */
     public static function urlRegistroPaciente(?string $documento): string
     {
@@ -65,10 +65,9 @@ class Notificacion extends Model
 
         // URL RELATIVA (tercer parámetro false): funciona sin importar el host/
         // puerto por el que se acceda (localhost:8003, 192.168.2.151:8003, etc.).
-        return route('registros.index', array_filter([
-            'servicio' => $servicio,
-            'search'   => $paciente?->identificador_unico ?? $documento,
-        ]), false);
+        return route('registros.index', $servicio !== null
+            ? ['servicio' => $servicio, 'paciente' => $paciente->id]
+            : ['search' => $paciente?->identificador_unico ?? $documento], false);
     }
 
     /** Ícono FontAwesome según el tipo. */

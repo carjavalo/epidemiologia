@@ -113,7 +113,7 @@ class CasoMicroorganismo extends Model
      * Bloque de pantalla al que pertenece una muestra dentro de su paciente: su caso
      * o, si no tiene, el servicio y el microorganismo.
      */
-    public static function claveBloque(EpidemiologiaRegistro $muestra): string
+    public static function claveBloque(object $muestra): string
     {
         return $muestra->caso_id
             ? 'caso-' . $muestra->caso_id

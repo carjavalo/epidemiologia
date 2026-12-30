@@ -28,42 +28,49 @@ class RegistrosDosBasesTest extends TestCase
         $this->prepararBases();
     }
 
+    /** La lista de pacientes de un servicio. */
     private function abrir(array $filtros = [])
     {
         return $this->get(route('registros.index', $filtros + ['servicio' => 'SALA PRUEBA A']))->assertOk();
+    }
+
+    /** Un paciente abierto en un servicio; si no se dice cuál, el primero. */
+    private function ficha(array $filtros = [])
+    {
+        return $this->abrir($filtros + ['paciente' => Paciente::min('id')]);
     }
 
     public function test_con_proa_sola_aparece_y_al_llegar_micro_su_bloque_queda_arriba(): void
     {
         $this->importar(proa: $this->proa());
         $this->get(route('registros.index'))->assertOk()->assertSee('SALA PRUEBA A');
-        $this->abrir()->assertSee('ANA PRUEBA UNO')->assertSee('Solo PROA')->assertSee('MEROPENEM')
+        $this->ficha()->assertSee('ANA PRUEBA UNO')->assertSee('Solo PROA')->assertSee('MEROPENEM')
             ->assertSee('Sin muestras de microbiología en esta hospitalización')->assertDontSee('Escherichia coli');
 
         $this->importar($this->micro());
-        $this->abrir()->assertDontSee('Solo PROA')
+        $this->ficha()->assertDontSee('Solo PROA')
             ->assertSeeInOrder(['>EPIDEMIOLOGÍA</strong>', 'Escherichia coli', '>PROA</strong>', 'MEROPENEM', 'Microbiología de esta hospitalización'], false);
     }
 
     public function test_con_microbiologia_sola_se_ve_sin_proa(): void
     {
         $this->importar($this->micro());
-        $this->abrir()->assertSee('Escherichia coli')->assertSee('Solo epidemiología')->assertDontSee('Solo PROA');
+        $this->ficha()->assertSee('Escherichia coli')->assertSee('Solo epidemiología')->assertDontSee('Solo PROA');
     }
 
     public function test_si_se_tomo_en_otro_servicio_se_ve_con_su_servicio(): void
     {
         $this->importar($this->micro(['servicio' => 'SALA PRUEBA B']), $this->proa());
 
-        $this->abrir()->assertSee('Escherichia coli')->assertSee('La muestra se tomó en otro servicio');
-        $this->abrir(['servicio' => 'SALA PRUEBA B'])->assertSee('Escherichia coli')->assertSee('MEROPENEM');
+        $this->ficha()->assertSee('Escherichia coli')->assertSee('La muestra se tomó en otro servicio');
+        $this->ficha(['servicio' => 'SALA PRUEBA B'])->assertSee('Escherichia coli')->assertSee('MEROPENEM');
     }
 
     public function test_las_muestras_de_otra_epoca_solo_se_mencionan(): void
     {
         $this->importar($this->micro(['servicio' => 'SALA PRUEBA B', 'fecha' => '10/02/2024']), $this->proa());
 
-        $this->abrir()->assertSee('Sus muestras de microbiología son de otra fecha')->assertSee('SALA PRUEBA B')
+        $this->ficha()->assertSee('Sus muestras de microbiología son de otra fecha')->assertSee('SALA PRUEBA B')
             ->assertDontSee('Escherichia coli');
     }
 
@@ -72,16 +79,16 @@ class RegistrosDosBasesTest extends TestCase
         $this->importar($this->micro(['fecha' => '10/02/2024', 'germen' => 'Klebsiella pneumoniae'],
             ['servicio' => 'SALA PRUEBA B', 'reporte' => 'R2']), $this->proa());
 
-        $this->abrir()->assertSeeInOrder(['Escherichia coli', 'Klebsiella pneumoniae', 'De otra fecha', '>PROA</strong>'], false);
+        $this->ficha()->assertSeeInOrder(['Escherichia coli', 'Klebsiella pneumoniae', 'De otra fecha', '>PROA</strong>'], false);
         // Donde solo está la muestra de ahora no hay nada que aclarar.
-        $this->abrir(['servicio' => 'SALA PRUEBA B'])->assertSee('Escherichia coli')->assertDontSee('De otra fecha');
+        $this->ficha(['servicio' => 'SALA PRUEBA B'])->assertSee('Escherichia coli')->assertDontSee('De otra fecha');
     }
 
     public function test_el_mismo_germen_de_otra_epoca_va_en_otro_formulario(): void
     {
         $this->importar($this->micro(['fecha' => '10/02/2024', 'reporte' => 'VIEJA'], ['servicio' => 'SALA PRUEBA B', 'reporte' => 'NUEVA']), $this->proa());
 
-        $html = $this->abrir()->assertSee('VIEJA')->assertSee('NUEVA')->assertSee('<b>2</b>&nbsp;microorganismos', false)->getContent();
+        $html = $this->ficha()->assertSee('VIEJA')->assertSee('NUEVA')->assertSee('<b>2</b>&nbsp;microorganismos', false)->getContent();
         foreach (EpidemiologiaRegistro::pluck('id') as $id) {
             $this->assertSame(1, preg_match_all('/name="id"\s+value="' . $id . '"/', $html), "formulario de {$id}");
         }
@@ -92,21 +99,21 @@ class RegistrosDosBasesTest extends TestCase
         $this->importar($this->micro(['fecha' => '10/02/2024', 'reporte' => 'VIEJA'], ['servicio' => 'SALA PRUEBA B', 'reporte' => 'NUEVA']), $this->proa());
         $this->postJson(route('epidemiologia.casos.agrupar'), ['muestra_ids' => EpidemiologiaRegistro::pluck('id')->all()])->assertOk();
 
-        $this->assertSame(2, substr_count($this->abrir()->getContent(), 'class="microorganismo-info-form"'));
+        $this->assertSame(2, substr_count($this->ficha()->getContent(), 'class="microorganismo-info-form"'));
     }
 
     public function test_los_filtros_de_fecha_no_cambian_a_que_hospitalizacion_es_una_muestra(): void
     {
         $this->importar($this->micro(['fecha' => '05/08/2025', 'reporte' => 'H1']), $this->proa(
             ['ingreso' => '2025-07-25 08:00:00', 'fecha' => '2025-07-31 08:00:00'], ['ingreso' => '2025-08-20 08:00:00', 'fecha' => '2025-08-22 08:00:00']));
-        $this->abrir(['anio' => 2025, 'mes' => 8])->assertSee('H1')->assertDontSee('De otra fecha');
+        $this->ficha(['anio' => 2025, 'mes' => 8])->assertSee('H1')->assertDontSee('De otra fecha');
 
         // Con el filtro no puede haber más muestras que sin él.
         $this->vaciarTodo();
         $this->importar($this->micro(['fecha' => '30/08/2025', 'reporte' => 'AQUI'], ['fecha' => '01/08/2025', 'servicio' => 'SALA PRUEBA B', 'reporte' => 'ALLA']),
             $this->proa(['fecha' => '2025-08-29 08:00:00'], ['fecha' => '2025-09-02 08:00:00']));
         foreach ([[], ['mes' => 8], ['mes' => 9]] as $filtros) {
-            $this->assertSame(['AQUI'], $this->abrir($filtros)->viewData('pacientes')->first()['seguimientos']->pluck('n_reporte')->all());
+            $this->assertSame(['AQUI'], $this->ficha($filtros)->viewData('pacientes')->first()['seguimientos']->pluck('n_reporte')->all());
         }
     }
 
@@ -131,7 +138,7 @@ class RegistrosDosBasesTest extends TestCase
         (require database_path('migrations/2026_12_23_000002_unir_proa_con_pacientes.php'))->up();
 
         $this->assertSame(['TRIMETOPRIM/SULFAMETOXAZOL'], Procedimiento::distinct()->pluck('Antimicrobiano')->all());
-        $this->assertCount(1, $this->abrir()->viewData('pacientes')->first()['medicamentos']);
+        $this->assertCount(1, $this->ficha()->viewData('pacientes')->first()['medicamentos']);
     }
 
     public function test_cada_hospitalizacion_del_servicio_muestra_su_microbiologia(): void
@@ -139,7 +146,7 @@ class RegistrosDosBasesTest extends TestCase
         $this->importar($this->micro(['reporte' => 'H1'], ['servicio' => 'SALA PRUEBA B', 'fecha' => '02/12/2025', 'reporte' => 'H2', 'germen' => 'Klebsiella']),
             $this->proa([], ['ingreso' => '2025-12-01 08:00:00', 'fecha' => '2025-12-03 08:00:00']));
 
-        $this->assertSame(['H2', 'H1'], $this->abrir()->assertDontSee('De otra fecha')
+        $this->assertSame(['H2', 'H1'], $this->ficha()->assertDontSee('De otra fecha')
             ->viewData('pacientes')->first()['seguimientos']->pluck('n_reporte')->all());
     }
 
@@ -148,7 +155,10 @@ class RegistrosDosBasesTest extends TestCase
         $this->importar($this->micro(['fecha' => ''], ['fecha' => '', 'servicio' => 'SALA PRUEBA B', 'doc' => '1000002', 'nombre' => 'LUIS', 'reporte' => 'R2']),
             $this->proa([], ['doc' => '1000002', 'historia' => '9000002', 'nombre' => 'LUIS']));
 
-        $this->abrir()->assertDontSee('De otra fecha')->assertDontSee('son de otra fecha')->assertSee('sin relacionar');
+        foreach (Paciente::pluck('id') as $id) {
+            $this->ficha(['paciente' => $id])->assertDontSee('De otra fecha')->assertDontSee('son de otra fecha');
+        }
+        $this->ficha(['paciente' => Paciente::where('nombre', 'LUIS')->value('id')])->assertSee('sin relacionar');
     }
 
     public function test_el_filtro_no_se_confunde_con_un_paciente_sin_servicio(): void
@@ -163,7 +173,7 @@ class RegistrosDosBasesTest extends TestCase
     {
         $this->importar($this->micro(['servicio' => 'SALA PRUEBA B']), $this->proa(['ingreso' => '']));
 
-        $this->abrir()->assertSee('Tiene muestras de microbiología sin relacionar')->assertSee('SALA PRUEBA B')
+        $this->ficha()->assertSee('Tiene muestras de microbiología sin relacionar')->assertSee('SALA PRUEBA B')
             ->assertDontSee('son de otra fecha')->assertDontSee('Solo PROA');
     }
 
@@ -171,7 +181,7 @@ class RegistrosDosBasesTest extends TestCase
     {
         $this->importar($this->micro(['servicio' => '', 'fecha' => '10/02/2024']), $this->proa());
 
-        $this->abrir()->assertSee('No traen el servicio donde se tomaron')->assertDontSee('Solo PROA');
+        $this->ficha()->assertSee('No traen el servicio donde se tomaron')->assertDontSee('Solo PROA');
     }
 
     public function test_una_orden_sin_sala_se_avisa_al_importar_y_al_buscarla(): void
@@ -186,7 +196,7 @@ class RegistrosDosBasesTest extends TestCase
     {
         $this->importar($this->micro(['doc' => '3000001', 'nombre' => 'SOLO MICRO']), $this->proa());
 
-        $html = $this->get(route('registros.index', ['tipo' => 'proa', 'anio' => 2025]))->assertSee('1 paciente(s)')->getContent();
+        $html = $this->get(route('registros.index', ['tipo' => 'proa', 'anio' => 2025]))->assertSee('1 paciente')->getContent();
         $this->assertStringContainsString(e(route('registros.index', ['servicio' => 'SALA PRUEBA A', 'anio' => 2025, 'tipo' => 'proa'])), $html);
     }
 
@@ -203,9 +213,10 @@ class RegistrosDosBasesTest extends TestCase
         $this->assertSame(1, $total(['anio' => 2025, 'mes' => 9]));
         $this->assertSame(0, $total(['anio' => 2024]));
         $this->assertSame(1, $total(['search' => '2000007']));
-        $this->assertCount(6, $this->abrir(['pag' => 2])->viewData('pacientes'));
-        $this->assertCount(0, $this->abrir(['pag' => 9])->viewData('pacientes'));
-        $this->assertSame(26, (int) $this->get(route('registros.index'))->viewData('serviciosPaginados')->first()->pacientes);
+        $this->assertCount(6, $this->abrir(['pag' => 2])->viewData('pacientesPaginados'));
+        // Un enlace a una página que ya no existe muestra la última, no una en blanco.
+        $this->assertCount(6, $this->abrir(['pag' => 9])->viewData('pacientesPaginados'));
+        $this->assertSame(26, $this->get(route('registros.index'))->viewData('tablero')->tarjetas()->first()->pacientes);
         $this->abrir(['servicio' => 'NO EXISTE'])->assertSee('No se encontró el servicio');
     }
 
@@ -374,7 +385,7 @@ class RegistrosDosBasesTest extends TestCase
             $cursos[0]['inicio']->format('Y-m-d'), $cursos[0]['ultima']->format('Y-m-d'), $cursos[0]['dosis']->count(),
         ]);
         $this->assertSame(16, ProaCursos::diaActual($cursos[0]['inicio'], $cursos[0]['ultima']));
-        $this->abrir()->assertSee('última orden 16/08/2025');
+        $this->ficha()->assertSee('última orden 16/08/2025');
     }
 
     public function test_una_orden_del_formato_anterior_no_parte_ni_acorta_el_curso_diario(): void
@@ -411,10 +422,10 @@ class RegistrosDosBasesTest extends TestCase
         foreach (Procedimiento::all() as $i => $orden) {
             IntervencionProa::create(['id_deta_procedimiento' => $orden->id, 'observacion' => "Nota {$i}"]);
         }
-        $this->abrir()->assertSee('Nota 0')->assertSee('Nota 1')->assertDontSee('Otra intervención');
+        $this->ficha()->assertSee('Nota 0')->assertSee('Nota 1')->assertDontSee('Otra intervención');
 
         $this->importar(proa: $this->proa(['fecha' => '2025-08-06 08:00:00']));
-        $this->abrir()->assertSee('Nota 0')->assertSee('Nota 1')->assertSee('Otra intervención · orden del 12/08/2025');
+        $this->ficha()->assertSee('Nota 0')->assertSee('Nota 1')->assertSee('Otra intervención · orden del 12/08/2025');
         $this->assertCount(1, ProaCursos::agrupar(Procedimiento::all()));
     }
 
